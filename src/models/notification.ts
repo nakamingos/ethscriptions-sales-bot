@@ -2,6 +2,6 @@ export interface NotificationMessage {
   title: string;
   message: string;
   link: string;
-  imageBuffer: Buffer;
+  imageBuffer?: Buffer;
   filename: string;
 }

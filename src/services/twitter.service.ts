@@ -50,6 +50,16 @@ export class TwitterService {
 
       if (this.isTwitterRequest(url)) {
         this.applyTwitterHeaders(headers);
+        if (process.env.TWITTER_MINGOMART_LINK_PREVIEW === '1' &&
+            new URL(url).pathname.endsWith('/CreateTweet') &&
+            typeof init?.body === 'string') {
+          // The client disables cards by default. Let X generate one from the item URL.
+          const payload = JSON.parse(init.body);
+          if (payload.variables?.card_uri === 'tombstone://card') {
+            delete payload.variables.card_uri;
+            init = { ...init, body: JSON.stringify(payload) };
+          }
+        }
       }
 
       return originalFetch(input, { ...init, headers });

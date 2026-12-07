@@ -255,20 +255,21 @@ export class AppService implements OnApplicationBootstrap {
       return;
     }
 
-    // Get the collection image
-    if (collectionMetadata.collectionImageHash) {
-      const collectionImage = await this.evmSvc.getInscriptionImageFromHashId(collectionMetadata.collectionImageHash);
-      if (collectionImage) collectionMetadata.collectionImageUri = collectionImage;
-    }
-
+    const useLinkPreview = process.env.TWITTER_MINGOMART_LINK_PREVIEW === '1';
+    const saveImages = Boolean(Number(process.env.SAVE_IMAGES));
     Logger.log(`New event from supported collection: ${collectionMetadata.collectionName}`, 'AppService');
 
-    // Get the inscription data
-    const inscriptionImageUri = await this.evmSvc.getInscriptionImageFromHashId(hashId);
-    if (!inscriptionImageUri) return;
+    let imageAttachment: Buffer | undefined;
+    if (!useLinkPreview || saveImages) {
+      if (collectionMetadata.collectionImageHash) {
+        const collectionImage = await this.evmSvc.getInscriptionImageFromHashId(collectionMetadata.collectionImageHash);
+        if (collectionImage) collectionMetadata.collectionImageUri = collectionImage;
+      }
 
-    // Generate the image
-    const imageAttachment = await this.imageSvc.generate(hashId, value, txHash, inscriptionImageUri, collectionMetadata);
+      const inscriptionImageUri = await this.evmSvc.getInscriptionImageFromHashId(hashId);
+      if (!inscriptionImageUri) return;
+      imageAttachment = await this.imageSvc.generate(hashId, value, txHash, inscriptionImageUri, collectionMetadata);
+    }
 
     const [buyerEns, sellerEns] = await Promise.all([
       this.evmSvc.getEnsName(buyer),
@@ -282,8 +283,10 @@ export class AppService implements OnApplicationBootstrap {
     const notificationMessage: NotificationMessage = {
       title: `${collectionMetadata.itemName} was SOLD!`,
       message: `${priceLine}\n\nSeller: ${sellerEns || this.utilSvc.formatAddress(seller)}\nBuyer: ${buyerEns || this.utilSvc.formatAddress(buyer)}`,
-      link: this.getSaleLink(market, collectionMetadata.itemIndex, hashId, txHash),
-      imageBuffer: imageAttachment,
+      link: useLinkPreview
+        ? `https://mingomart.nakamingos.io/details/${hashId}`
+        : this.getSaleLink(market, collectionMetadata.itemIndex, hashId, txHash),
+      imageBuffer: useLinkPreview ? undefined : imageAttachment,
       filename: `${hashId}.png`,
     };
 
@@ -298,7 +301,7 @@ export class AppService implements OnApplicationBootstrap {
     });
 
     // Save the image
-    if (Number(process.env.SAVE_IMAGES)) {
+    if (saveImages && imageAttachment) {
       await this.imageSvc.saveImage(collectionMetadata.collectionName, hashId, imageAttachment);
     }
   }
