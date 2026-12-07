@@ -476,7 +476,9 @@ export class TwitterService {
 
   private enqueueBackfill(task: () => Promise<boolean>): Promise<void> {
     const queuedTask = this.backfillQueue.then(async () => {
-      this.nextPostNotBefore ||= Date.now() + this.getQueuedDelayMs();
+      if (process.env.BACKFILL_IMMEDIATE_ON_RESTART !== '1') {
+        this.nextPostNotBefore ||= Date.now() + this.getQueuedDelayMs();
+      }
       await this.waitForPostWindow();
 
       try {
