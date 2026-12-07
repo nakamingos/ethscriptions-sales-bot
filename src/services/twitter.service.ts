@@ -508,9 +508,44 @@ export class TwitterService {
     return queuedTask;
   }
 
-  private async sendThroughBuffer(channelId: string, text: string): Promise<void> {
+  private async uploadMingoMartPreview(apiKey: string, filename: string, bytes: Buffer): Promise<string> {
+    const organizationId = process.env.BUFFER_ORGANIZATION_ID;
+    if (!organizationId) throw new Error('Buffer preview uploads require BUFFER_ORGANIZATION_ID');
+    if (!bytes.byteLength || bytes.byteLength > 10 * 1024 * 1024) {
+      throw new Error('The preview PNG size is outside Buffer’s upload limits');
+    }
+
+    const upload = await fetch('https://uploads.buffer.com/uploads', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/offset+octet-stream',
+        'Tus-Resumable': '1.0.0',
+        'Upload-Length': String(bytes.byteLength),
+        'Upload-Metadata': `filename ${Buffer.from(filename).toString('base64')},organizationId ${Buffer.from(organizationId).toString('base64')}`,
+      },
+      body: new Uint8Array(bytes),
+      redirect: 'error',
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!upload.ok) throw new Error(`Buffer preview upload failed (HTTP ${upload.status})`);
+    const asset = await upload.json();
+    if (!asset.id || asset.status !== 'ready') throw new Error('Buffer did not return a ready image asset');
+    return asset.id;
+  }
+
+  private async sendThroughBuffer(channelId: string, notification: NotificationMessage): Promise<void> {
     const apiKey = process.env.BUFFER_API_KEY;
     if (!apiKey) throw new Error('The Buffer channel requires BUFFER_API_KEY');
+
+    let assets: Array<{ image: { id: string } }> = [];
+    if (process.env.BUFFER_ATTACH_MINGOMART_PREVIEW === '1' && notification.imageBuffer) {
+      try {
+        assets = [{ image: { id: await this.uploadMingoMartPreview(apiKey, notification.filename, notification.imageBuffer) } }];
+      } catch (error) {
+        console.warn('Posting the MingoMart link without an image:', this.stringifyError(error));
+      }
+    }
 
     const response = await fetch('https://api.buffer.com', {
       method: 'POST',
@@ -527,7 +562,7 @@ export class TwitterService {
           }
         }`,
         variables: {
-          input: { channelId, text, schedulingType: 'automatic', mode: 'shareNow', assets: [] },
+          input: { channelId, text: this.buildTweetText(notification), schedulingType: 'automatic', mode: 'shareNow', assets },
         },
       }),
     });
@@ -559,7 +594,7 @@ export class TwitterService {
       const tweetText = this.buildTweetText(data);
       const bufferChannelId = process.env[`${twitterAccount}_BUFFER_CHANNEL_ID`];
       if (bufferChannelId) {
-        await this.sendThroughBuffer(bufferChannelId, tweetText);
+        await this.sendThroughBuffer(bufferChannelId, data);
         return true;
       }
 

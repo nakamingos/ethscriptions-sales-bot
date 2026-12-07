@@ -18,3 +18,6 @@ export const memeScribeSaleSignature = `event EthscriptionPurchased(bytes32 inde
 
 export const ittybitsSaleSignature = `event IttybitBought(bytes32 indexed ittybitId, uint256 value, address indexed fromAddress, address indexed toAddress)`;
 // Example: 0xb7fee67029204535f512543713c48e7ca36a873e5b85878b075713feb8e52c96
+
+export const mingoMartAuctionSettledSignature = `event AuctionSettled(bytes32 indexed hashId, uint256 auctionId, address indexed owner, address winner, uint256 amount)`;
+// Example: 0xb5c7cf0a4d5db568396bf13ca2dcc7c285f698baf5e7eb664afb74ca58837443

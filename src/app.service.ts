@@ -2,7 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { AbiEvent, formatUnits, Log, parseAbiItem, toHex } from 'viem';
+import { AbiEvent, formatUnits, Log, parseAbiItem } from 'viem';
 
 import { markets } from '@/constants/markets';
 
@@ -12,6 +12,7 @@ import { TwitterService } from '@/services/twitter.service';
 import { ImageService } from '@/services/image.service';
 import { CollectionService } from '@/services/collection.service';
 import { UtilService } from '@/services/util.service';
+import { SaleHistoryService, SellerCost } from '@/services/sale-history.service';
 
 import { NotificationMessage } from '@/models/notification';
 import { Market, MarketplaceEvent } from '@/models/evm';
@@ -22,12 +23,9 @@ import { Market, MarketplaceEvent } from '@/models/evm';
 @Injectable()
 export class AppService implements OnApplicationBootstrap {
   private eventQueue: Promise<void> = Promise.resolve();
-  private readonly backfillTimestampFormatter = new Intl.DateTimeFormat('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
+  private readonly saleDateFormatter = new Intl.DateTimeFormat('en-US', {
     month: 'short',
-    day: '2-digit',
+    day: 'numeric',
     year: 'numeric',
     timeZone: 'America/Detroit',
   });
@@ -38,7 +36,8 @@ export class AppService implements OnApplicationBootstrap {
     private readonly twitterSvc: TwitterService,
     private readonly imageSvc: ImageService,
     private readonly collectionSvc: CollectionService,
-    private readonly utilSvc: UtilService
+    private readonly utilSvc: UtilService,
+    private readonly saleHistorySvc: SaleHistoryService,
   ) {}
 
   onApplicationBootstrap() {
@@ -178,18 +177,51 @@ export class AppService implements OnApplicationBootstrap {
     return left - right;
   }
 
-  private formatBackfillTimestamp(unixTimestampSeconds: number): string {
-    const parts = this.backfillTimestampFormatter.formatToParts(
-      new Date(unixTimestampSeconds * 1000),
-    );
+  /**
+   * Builds the post body in the same order and wording as Mingo Mart's Discord sale posts:
+   * From/To, For with USD at sale time, then P&L and Paid when the seller's cost is known.
+   * Older sales get a date line, since X only shows when the post went out.
+   */
+  private buildSaleMessage(sale: {
+    title: string;
+    seller: string;
+    buyer: string;
+    priceWei: bigint;
+    usdPrice: number;
+    cost: SellerCost | null;
+    timestamp: number;
+  }): string {
+    const lines = [`From: ${sale.seller}`, `To: ${sale.buyer}`, ''];
 
-    const values = Object.fromEntries(
-      parts
-        .filter((part) => part.type !== 'literal')
-        .map((part) => [part.type, part.value]),
-    );
+    const priceEth = this.utilSvc.formatEthPrice(sale.priceWei);
+    const usd = sale.usdPrice > 0
+      ? ` ($${this.utilSvc.formatUsd(Number(formatUnits(sale.priceWei, 18)) * sale.usdPrice)})`
+      : '';
+    lines.push(`For: ${priceEth} ETH${usd}`);
 
-    return `on ${values.month} ${values.day}, ${values.year} • ${values.hour}:${values.minute} ${values.dayPeriod}`;
+    const costLines: string[] = [];
+    if (sale.cost) {
+      const profit = sale.priceWei - sale.cost.wei;
+      const zero = BigInt(0);
+      const sign = profit > zero ? '+' : profit < zero ? '-' : '';
+      const percent = sale.cost.wei > zero
+        ? ` (${sign}${this.utilSvc.formatPercent(Number((profit * BigInt(1_000_000)) / sale.cost.wei) / 10_000)}%)`
+        : '';
+      const label = sale.cost.label;
+      const paid = label === 'free mint' || label === 'free airdrop'
+        ? label
+        : `${this.utilSvc.formatEthAmount(sale.cost.wei)} ETH${label ? ` ${label}` : ''}`;
+      costLines.push(`P&L: ${sign}${this.utilSvc.formatEthAmount(profit)} ETH${percent}`, `Paid: ${paid}`);
+    }
+
+    const date = Date.now() / 1000 - sale.timestamp > 3600
+      ? ['', this.saleDateFormatter.format(new Date(sale.timestamp * 1000))]
+      : [];
+    const fullMessage = [...lines, ...costLines, ...date].join('\n');
+    // X counts the URL as 23 characters. Count non-ASCII characters conservatively.
+    const weightedLength = [...`${sale.title}\n\n${fullMessage}\n\n`]
+      .reduce((length, character) => length + (character.charCodeAt(0) > 127 ? 2 : 1), 23);
+    return weightedLength <= 280 ? fullMessage : [...lines, ...date].join('\n');
   }
 
   private getSaleLink(
@@ -236,18 +268,12 @@ export class AppService implements OnApplicationBootstrap {
 
     const txHash = log.transactionHash;
     
-    // Extract hashId and handle different formats
-    let hashId = log.args[marketEvent.hashIdTarget];
-    if (typeof hashId === 'bigint') {
-      hashId = toHex(hashId);
-      // Ensure hashId is bytes32 (32 bytes = 64 hex chars + '0x' prefix = 66 chars)
-      if (hashId.length < 66) {
-        hashId = hashId.replace('0x', '0x' + '0'.repeat(66 - hashId.length));
-      }
-    }
-    const value = formatUnits(log.args[marketEvent.valueTarget], 18);
+    const hashId = this.utilSvc.normalizeHashId(log.args[marketEvent.hashIdTarget]);
+    const priceWei = log.args[marketEvent.valueTarget] as bigint;
+    const value = formatUnits(priceWei, 18);
     const seller = log.args[marketEvent.sellerTarget];
     const buyer = log.args[marketEvent.buyerTarget];
+    if (!priceWei || /^0x0{40}$/i.test(String(buyer))) return; // e.g. an auction settled with no bids
     // Check if it's supported
     const collectionMetadata = await this.collectionSvc.getSupportedInscription(hashId);
     if (!collectionMetadata) {
@@ -259,7 +285,8 @@ export class AppService implements OnApplicationBootstrap {
     const saveImages = Boolean(Number(process.env.SAVE_IMAGES));
     Logger.log(`New event from supported collection: ${collectionMetadata.collectionName}`, 'AppService');
 
-    let imageAttachment: Buffer | undefined;
+    // Mingo Mart mode posts Mingo Mart's card; otherwise the bot draws its own
+    let generatedImage: Buffer | undefined;
     if (!useLinkPreview || saveImages) {
       if (collectionMetadata.collectionImageHash) {
         const collectionImage = await this.evmSvc.getInscriptionImageFromHashId(collectionMetadata.collectionImageHash);
@@ -267,26 +294,58 @@ export class AppService implements OnApplicationBootstrap {
       }
 
       const inscriptionImageUri = await this.evmSvc.getInscriptionImageFromHashId(hashId);
-      if (!inscriptionImageUri) return;
-      imageAttachment = await this.imageSvc.generate(hashId, value, txHash, inscriptionImageUri, collectionMetadata);
+      if (inscriptionImageUri) {
+        generatedImage = await this.imageSvc.generate(hashId, value, txHash, inscriptionImageUri, collectionMetadata);
+      } else if (!useLinkPreview) {
+        return;
+      }
     }
 
-    const [buyerEns, sellerEns] = await Promise.all([
+    const [buyerEns, sellerEns, timestamp, cost, mingoMartCard] = await Promise.all([
       this.evmSvc.getEnsName(buyer),
       this.evmSvc.getEnsName(seller),
+      this.evmSvc.getBlockTimestamp(log.blockNumber),
+      this.saleHistorySvc.getSellerCost({
+        hashId,
+        seller,
+        blockNumber: log.blockNumber,
+        transactionIndex: log.transactionIndex,
+      }),
+      useLinkPreview ? this.dataSvc.fetchMingoMartCard(hashId) : Promise.resolve(null),
     ]);
 
     // Create the notification message
-    const priceLine = options?.pacedPost
-      ? `For: ${value} ETH ${this.formatBackfillTimestamp(await this.evmSvc.getBlockTimestamp(log.blockNumber))} ET`
-      : `For: ${value} ETH ($${this.utilSvc.formatCash(Number(value) * this.dataSvc.usdPrice)})`;
+    const singularNames: Record<string, string> = {
+      'nakamingos': 'Nakamingo',
+      'misprint mingos': 'Misprint Mingo',
+      'call data comrades': 'Comrade',
+      'comrades of the dead': 'Comrade',
+      'nml death certificates': 'Death Certificate',
+      '24px': '24px',
+      'letterpunks': 'Letterpunk',
+    };
+    const singleName = singularNames[collectionMetadata.collectionName.toLowerCase()];
+    const tokenId = collectionMetadata.itemIndex ?? collectionMetadata.itemName?.match(/#(\d+)\s*$/)?.[1];
+    const itemTitle = singleName && tokenId != null
+      ? `${singleName} #${tokenId}`
+      : collectionMetadata.itemName || collectionMetadata.collectionName;
+    const title = `${[...itemTitle].slice(0, 56).join('')} ${marketEvent.saleTitle ?? 'was flipped'}`;
     const notificationMessage: NotificationMessage = {
-      title: `${collectionMetadata.itemName} was SOLD!`,
-      message: `${priceLine}\n\nSeller: ${sellerEns || this.utilSvc.formatAddress(seller)}\nBuyer: ${buyerEns || this.utilSvc.formatAddress(buyer)}`,
+      title,
+      message: this.buildSaleMessage({
+        title,
+        seller: sellerEns && [...sellerEns].length <= 32 ? sellerEns : this.utilSvc.formatAddress(seller),
+        buyer: buyerEns && [...buyerEns].length <= 32 ? buyerEns : this.utilSvc.formatAddress(buyer),
+        priceWei,
+        usdPrice: await this.dataSvc.getUsdPriceAt(timestamp),
+        cost,
+        timestamp,
+      }),
       link: useLinkPreview
         ? `https://mingomart.nakamingos.io/details/${hashId}`
         : this.getSaleLink(market, collectionMetadata.itemIndex, hashId, txHash),
-      imageBuffer: useLinkPreview ? undefined : imageAttachment,
+      // Without a card, X draws a link preview from the Mingo Mart URL instead
+      imageBuffer: useLinkPreview ? mingoMartCard ?? undefined : generatedImage,
       filename: `${hashId}.png`,
     };
 
@@ -301,8 +360,8 @@ export class AppService implements OnApplicationBootstrap {
     });
 
     // Save the image
-    if (saveImages && imageAttachment) {
-      await this.imageSvc.saveImage(collectionMetadata.collectionName, hashId, imageAttachment);
+    if (saveImages && generatedImage) {
+      await this.imageSvc.saveImage(collectionMetadata.collectionName, hashId, generatedImage);
     }
   }
 

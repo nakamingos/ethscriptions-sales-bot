@@ -1,6 +1,8 @@
 export type MarketplaceEvent = {
   signature: string;
   name: string;
+  /** Follows the item name in the post title. Defaults to "was flipped". */
+  saleTitle?: string;
 } & EventTargets;
 
 export interface Market {

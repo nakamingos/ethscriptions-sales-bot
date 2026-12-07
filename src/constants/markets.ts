@@ -65,6 +65,24 @@ export const markets: Market[] = [
     ]
   },
   {
+    // Items sit in this contract during an auction, so transfers back out are treated like escrow withdrawals
+    marketplaceName: 'Mingo Mart Auctions',
+    marketplaceUrl: 'https://mingomart.nakamingos.io',
+    saleLinkTemplate: 'https://mingomart.nakamingos.io/details/<ethscription_ID>',
+    address: '0xdd5e5766c65b6446e5c58c617e53a6e9906682d4' as `0x${string}`,
+    events: [
+      {
+        signature: signatures.mingoMartAuctionSettledSignature,
+        name: 'AuctionSettled',
+        saleTitle: 'was won at auction',
+        hashIdTarget: 'hashId',
+        valueTarget: 'amount',
+        sellerTarget: 'owner',
+        buyerTarget: 'winner',
+      }
+    ]
+  },
+  {
     marketplaceName: 'ittybits Marketplace',
     marketplaceUrl: 'https://ittybits.xyz',
     address: '0xa8Ee53258865c55a521727127D8a64c414163D36' as `0x${string}`,

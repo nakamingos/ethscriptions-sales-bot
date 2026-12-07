@@ -13,6 +13,9 @@ export class DataService implements OnModuleInit {
   /** Current ETH/USD price */
   public usdPrice = 0;
 
+  /** Coinbase hourly closes, keyed by the hour's unix timestamp */
+  private readonly hourlyUsdPrices = new Map<number, number>();
+
   async onModuleInit() {
     // Fetch USD price every 10 minutes
     this.fetchUSDPrice().then(price => {
@@ -53,10 +56,73 @@ export class DataService implements OnModuleInit {
    * @returns The inscription data if found, undefined otherwise
    */
   async fetchInscriptionByHashId(hashId: string): Promise<InscriptionAPIResponse | undefined> {
-    const ethscriptionsApiBaseUrl = process.env.ETHSCRIPTIONS_API_BASE_URL;
+    const ethscriptionsApiBaseUrl = process.env.ETHSCRIPTIONS_API_BASE_URL || 'https://api.ethscriptions.com/v2';
     const url = `${ethscriptionsApiBaseUrl}/ethscriptions/${hashId}`;
-    const response = await fetch(url);
+    const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) throw new Error(`Ethscriptions API request failed (HTTP ${response.status})`);
     const data = await response.json();
     return data?.result;
+  }
+
+  /**
+   * ETH/USD price when a sale happened: the current price for sales in the last hour,
+   * otherwise Coinbase's hourly close for that hour. Returns 0 when unknown.
+   */
+  async getUsdPriceAt(unixTimestampSeconds: number): Promise<number> {
+    if (Date.now() / 1000 - unixTimestampSeconds < 3600 && this.usdPrice > 0) return this.usdPrice;
+
+    const hour = Math.floor(unixTimestampSeconds / 3600) * 3600;
+    const cached = this.hourlyUsdPrices.get(hour);
+    if (cached) return cached;
+
+    try {
+      const params = new URLSearchParams({
+        granularity: '3600',
+        start: new Date(hour * 1000).toISOString(),
+        end: new Date((hour + 3600) * 1000).toISOString(),
+      });
+      const response = await fetch(`https://api.exchange.coinbase.com/products/ETH-USD/candles?${params}`, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      // Each candle is [time, low, high, open, close, volume]
+      const candles: number[][] = await response.json();
+      const close = candles.find(candle => candle[0] === hour)?.[4];
+      if (!close) return 0;
+      this.hourlyUsdPrices.set(hour, close);
+      return close;
+    } catch (error) {
+      console.log(`Failed to fetch the ETH/USD price for ${hour}: ${error.message}`);
+      return 0;
+    }
+  }
+
+  /**
+   * Downloads Mingo Mart's 1200x630 card for an ethscription, or null when it has none.
+   */
+  async fetchMingoMartCard(hashId: string): Promise<Buffer | null> {
+    try {
+      const page = await fetch(`https://relay.mingomart.nakamingos.io/cards/ethscription/${hashId}`, {
+        signal: AbortSignal.timeout(12_000),
+        redirect: 'error',
+      });
+      if (!page.ok) throw new Error(`card page HTTP ${page.status}`);
+      const url = (await page.text())
+        .match(/property="og:image" content="([^"]+)"/)?.[1]
+        ?.replace(/&amp;/g, '&');
+      if (!url || new URL(url).pathname.endsWith('/poster.png')) return null;
+
+      const imageUrl = new URL(url);
+      if (imageUrl.origin !== 'https://oafirqjkcmgmjononxiy.supabase.co' ||
+          imageUrl.pathname !== `/storage/v1/object/public/static/cards/details-${hashId}.png`) return null;
+      const image = await fetch(imageUrl, { signal: AbortSignal.timeout(12_000), redirect: 'error' });
+      if (!image.ok || image.headers.get('content-type')?.split(';')[0] !== 'image/png') {
+        throw new Error(`card PNG unavailable (HTTP ${image.status})`);
+      }
+      return Buffer.from(await image.arrayBuffer());
+    } catch (error) {
+      console.log(`Failed to fetch the Mingo Mart card for ${hashId}: ${error.message}`);
+      return null;
+    }
   }
 }

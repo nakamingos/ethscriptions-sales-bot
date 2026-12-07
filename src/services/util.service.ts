@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { formatUnits, toHex } from 'viem';
 
 @Injectable()
 export class UtilService {
@@ -53,6 +54,61 @@ export class UtilService {
       encoding: match[2] === 'base64' ? 'base64' : 'none',
       data: match[3], // The actual content (base64 or raw)
     };
+  }
+
+  /**
+   * Formats a sale price from wei, removing only tiny dust near a decimal price.
+   * Some listings carry float dust (17500000000000002 wei), which would otherwise
+   * print as 0.017500000000000002.
+   */
+  formatEthPrice(wei: bigint): string {
+    const unit = BigInt(1_000_000_000);
+    const rounded = ((wei + unit / BigInt(2)) / unit) * unit;
+    const dust = wei - rounded;
+    return formatUnits(rounded > BigInt(0) && dust >= BigInt(-32) && dust <= BigInt(32) ? rounded : wei, 18);
+  }
+
+  /**
+   * Formats a P&L or cost amount: under 1 ETH up to 4 significant digits;
+   * 1 ETH and up, up to 3 decimals with thousands separators. Sign is dropped.
+   */
+  formatEthAmount(wei: bigint): string {
+    const abs = wei < BigInt(0) ? -wei : wei;
+    const oneEth = BigInt(10) ** BigInt(18);
+    if (abs < oneEth) {
+      const digits = abs.toString().length;
+      if (digits <= 4) return formatUnits(abs, 18);
+      const scale = BigInt(10) ** BigInt(digits - 4);
+      const rounded = ((abs + scale / BigInt(2)) / scale) * scale;
+      if (rounded < oneEth) return formatUnits(rounded, 18);
+    }
+    const milli = (abs + BigInt(500_000_000_000_000)) / BigInt(1_000_000_000_000_000);
+    const whole = (milli / BigInt(1000)).toLocaleString('en-US');
+    const fraction = (milli % BigInt(1000)).toString().padStart(3, '0').replace(/0+$/, '');
+    return fraction ? `${whole}.${fraction}` : whole;
+  }
+
+  /**
+   * Formats a percentage: a whole number at 10% and above, one decimal below,
+   * with a trailing .0 dropped. Sign is dropped.
+   */
+  formatPercent(percent: number): string {
+    const abs = Math.abs(percent);
+    return abs >= 10 ? Math.round(abs).toString() : (Math.round(abs * 10) / 10).toString();
+  }
+
+  /** Formats a USD amount: 2 decimals under 1,000, otherwise K/M/B/T with 1 decimal. */
+  formatUsd(n: number): string {
+    if (n < 1e3) return n.toFixed(2);
+    const units: Array<[number, string]> = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
+    const [size, suffix] = units.find(([size]) => n >= size);
+    return `${(n / size).toFixed(1)}${suffix}`;
+  }
+
+  /** Normalizes a marketplace event's ethscription ID to a 0x-prefixed bytes32 string. */
+  normalizeHashId(raw: unknown): `0x${string}` {
+    if (typeof raw === 'bigint') return toHex(raw, { size: 32 });
+    return String(raw).toLowerCase() as `0x${string}`;
   }
 
   /**

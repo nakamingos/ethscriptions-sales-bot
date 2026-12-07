@@ -8,6 +8,7 @@ import { TwitterService } from '@/services/twitter.service';
 import { ImageService } from '@/services/image.service';
 import { CollectionService } from '@/services/collection.service';
 import { UtilService } from '@/services/util.service';
+import { SaleHistoryService } from '@/services/sale-history.service';
 
 @Module({
   imports: [
@@ -23,7 +24,8 @@ import { UtilService } from '@/services/util.service';
     TwitterService,
     ImageService,
     CollectionService,
-    UtilService
+    UtilService,
+    SaleHistoryService,
   ],
 })
 export class AppModule {}

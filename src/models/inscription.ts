@@ -41,6 +41,8 @@ export interface InscriptionAPIResponse {
   created_at: string;
   updated_at: string;
   ethscription_transfers: EthscriptionTransfer[];
+  mintKind?: 'paid' | 'free' | 'airdrop';
+  mintCost?: string | null;
 }
 
 export interface InscriptionMetadata {
