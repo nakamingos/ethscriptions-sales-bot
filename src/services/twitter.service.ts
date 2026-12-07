@@ -438,10 +438,6 @@ export class TwitterService {
     console.log(`X confirmed post ${id}`);
   }
 
-  private getPostIntervalMs(): number {
-    return this.readDelay(process.env.POST_INTERVAL_MS, 45 * 60_000);
-  }
-
   private isAccountDisabled(twitterAccount: string): boolean {
     const disabledAccounts = (process.env.DISABLED_TWITTER_ACCOUNTS || '')
       .split(',')
@@ -451,10 +447,6 @@ export class TwitterService {
     return disabledAccounts.includes(twitterAccount);
   }
 
-  private getPostIntervalJitterMs(): number {
-    return this.readDelay(process.env.POST_INTERVAL_JITTER_MS, this.getPostIntervalMs() / 3);
-  }
-
   private readDelay(value: string | undefined, defaultMs: number): number {
     const delay = Number(value);
     return value?.trim() && Number.isSafeInteger(delay) && delay >= 0 && delay <= 1_073_741_823
@@ -462,9 +454,15 @@ export class TwitterService {
       : defaultMs;
   }
 
-  private getQueuedDelayMs(): number {
-    const interval = this.getPostIntervalMs();
-    const jitter = Math.min(interval, this.getPostIntervalJitterMs());
+  private getQueuedDelayMs(account: string): number {
+    const interval = this.readDelay(
+      process.env[`${account}_POST_INTERVAL_MS`],
+      this.readDelay(process.env.POST_INTERVAL_MS, 45 * 60_000),
+    );
+    const jitter = Math.min(interval, this.readDelay(
+      process.env[`${account}_POST_INTERVAL_JITTER_MS`],
+      this.readDelay(process.env.POST_INTERVAL_JITTER_MS, interval / 3),
+    ));
     if (!interval && !jitter) {
       return 0;
     }
@@ -489,14 +487,14 @@ export class TwitterService {
 
     const queuedTask = pacing.queue.then(async () => {
       if (process.env.BACKFILL_IMMEDIATE_ON_RESTART !== '1') {
-        pacing.nextPostNotBefore ||= Date.now() + this.getQueuedDelayMs();
+        pacing.nextPostNotBefore ||= Date.now() + this.getQueuedDelayMs(account);
       }
       await this.waitForPostWindow(account, pacing.nextPostNotBefore);
 
       try {
         await this.enqueueSend(task);
       } finally {
-        pacing.nextPostNotBefore = Date.now() + this.getQueuedDelayMs();
+        pacing.nextPostNotBefore = Date.now() + this.getQueuedDelayMs(account);
       }
     });
 
