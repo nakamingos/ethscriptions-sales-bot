@@ -20,8 +20,7 @@ export class TwitterService {
   private scraper: Scraper;
   private activeAccount?: string;
   private sendQueue: Promise<void> = Promise.resolve();
-  private backfillQueue: Promise<void> = Promise.resolve();
-  private nextPostNotBefore = 0;
+  private readonly backfillQueues = new Map<string, { queue: Promise<void>; nextPostNotBefore: number }>();
   
   constructor() {
     this.patchGlobalFetch();
@@ -440,7 +439,7 @@ export class TwitterService {
   }
 
   private getPostIntervalMs(): number {
-    return this.readDelay(process.env.POST_INTERVAL_MS, 90 * 60_000);
+    return this.readDelay(process.env.POST_INTERVAL_MS, 45 * 60_000);
   }
 
   private isAccountDisabled(twitterAccount: string): boolean {
@@ -474,31 +473,34 @@ export class TwitterService {
     return Math.max(0, interval + spread);
   }
 
-  private async waitForPostWindow(): Promise<void> {
-    const waitMs = this.nextPostNotBefore - Date.now();
+  private async waitForPostWindow(account: string, nextPostNotBefore: number): Promise<void> {
+    const waitMs = nextPostNotBefore - Date.now();
     if (waitMs <= 0) {
       return;
     }
 
-    console.log(`Waiting ${waitMs}ms before next post...`);
+    console.log(`Waiting ${waitMs}ms before next backfill post for ${account}...`);
     await new Promise((resolve) => setTimeout(resolve, waitMs));
   }
 
-  private enqueueBackfill(task: () => Promise<boolean>): Promise<void> {
-    const queuedTask = this.backfillQueue.then(async () => {
+  private enqueueBackfill(account: string, task: () => Promise<boolean>): Promise<void> {
+    const pacing = this.backfillQueues.get(account) ?? { queue: Promise.resolve(), nextPostNotBefore: 0 };
+    this.backfillQueues.set(account, pacing);
+
+    const queuedTask = pacing.queue.then(async () => {
       if (process.env.BACKFILL_IMMEDIATE_ON_RESTART !== '1') {
-        this.nextPostNotBefore ||= Date.now() + this.getQueuedDelayMs();
+        pacing.nextPostNotBefore ||= Date.now() + this.getQueuedDelayMs();
       }
-      await this.waitForPostWindow();
+      await this.waitForPostWindow(account, pacing.nextPostNotBefore);
 
       try {
         await this.enqueueSend(task);
       } finally {
-        this.nextPostNotBefore = Date.now() + this.getQueuedDelayMs();
+        pacing.nextPostNotBefore = Date.now() + this.getQueuedDelayMs();
       }
     });
 
-    this.backfillQueue = queuedTask.catch(() => undefined);
+    pacing.queue = queuedTask.catch(() => undefined);
     return queuedTask;
   }
 
@@ -665,6 +667,6 @@ export class TwitterService {
       return;
     }
 
-    await (options?.paced ? this.enqueueBackfill(task) : this.enqueueSend(task));
+    await (options?.paced ? this.enqueueBackfill(twitterAccount, task) : this.enqueueSend(task));
   }
 }
