@@ -508,6 +508,38 @@ export class TwitterService {
     return queuedTask;
   }
 
+  private async sendThroughBuffer(channelId: string, text: string): Promise<void> {
+    const apiKey = process.env.BUFFER_API_KEY;
+    if (!apiKey) throw new Error('The Buffer channel requires BUFFER_API_KEY');
+
+    const response = await fetch('https://api.buffer.com', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({
+        query: `mutation CreatePost($input: CreatePostInput!) {
+          createPost(input: $input) {
+            ... on PostActionSuccess { post { id status } }
+            ... on MutationError { message }
+          }
+        }`,
+        variables: {
+          input: { channelId, text, schedulingType: 'automatic', mode: 'shareNow', assets: [] },
+        },
+      }),
+    });
+    if (!response.ok) throw new Error(`Buffer request failed (HTTP ${response.status})`);
+    const { data, errors } = await response.json();
+    const result = data?.createPost;
+    if (!result?.post?.id || result.post.status === 'error') {
+      throw new Error(`Buffer did not accept the post: ${result?.message ?? errors?.[0]?.message ?? 'unknown error'}`);
+    }
+    console.log(`Buffer accepted post ${result.post.id} (status: ${result.post.status})`);
+  }
+
   private async sendTweetNow(
     data: NotificationMessage,
     twitterAccount: string,
@@ -524,11 +556,17 @@ export class TwitterService {
     }
 
     try {
+      const tweetText = this.buildTweetText(data);
+      const bufferChannelId = process.env[`${twitterAccount}_BUFFER_CHANNEL_ID`];
+      if (bufferChannelId) {
+        await this.sendThroughBuffer(bufferChannelId, tweetText);
+        return true;
+      }
+
       // If Twitter is enabled, proceed with the tweet logic
       await this.initializeForAccount(twitterAccount);
 
       const accountCookiesPath = path.join(process.cwd(), `${twitterAccount}-cookies.json`);
-      const tweetText = this.buildTweetText(data);
       const { imageBuffer, filename } = data;
 
       try {
