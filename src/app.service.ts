@@ -197,7 +197,10 @@ export class AppService implements OnApplicationBootstrap {
     const usd = sale.usdPrice > 0
       ? ` ($${this.utilSvc.formatUsd(Number(formatUnits(sale.priceWei, 18)) * sale.usdPrice)})`
       : '';
-    lines.push(`For: ${priceEth} ETH${usd}`);
+    const date = Date.now() / 1000 - sale.timestamp > 3600
+      ? ` on ${this.saleDateFormatter.format(new Date(sale.timestamp * 1000))}`
+      : '';
+    lines.push(`For: ${priceEth} ETH${usd}${date}`);
 
     const costLines: string[] = [];
     if (sale.cost) {
@@ -214,14 +217,11 @@ export class AppService implements OnApplicationBootstrap {
       costLines.push(`P&L: ${sign}${this.utilSvc.formatEthAmount(profit)} ETH${percent}`, `Paid: ${paid}`);
     }
 
-    const date = Date.now() / 1000 - sale.timestamp > 3600
-      ? ['', this.saleDateFormatter.format(new Date(sale.timestamp * 1000))]
-      : [];
-    const fullMessage = [...lines, ...costLines, ...date].join('\n');
+    const fullMessage = [...lines, ...costLines].join('\n');
     // X counts the URL as 23 characters. Count non-ASCII characters conservatively.
     const weightedLength = [...`${sale.title}\n\n${fullMessage}\n\n`]
       .reduce((length, character) => length + (character.charCodeAt(0) > 127 ? 2 : 1), 23);
-    return weightedLength <= 280 ? fullMessage : [...lines, ...date].join('\n');
+    return weightedLength <= 280 ? fullMessage : lines.join('\n');
   }
 
   private getSaleLink(
