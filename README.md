@@ -140,3 +140,13 @@ For a Railway backfill, attach a persistent volume to the service and set `BACKF
 Historical posts include the sale's block date and time in Eastern time. The first historical post and each subsequent one wait a random 60–120 minutes by default. `POST_INTERVAL_MS` sets the base interval and `POST_INTERVAL_JITTER_MS` sets the variation. Live notices can post while the historical queue waits. X requests are serialized across accounts.
 
 If an account is temporarily challenged or under trust restrictions, set `DISABLED_TWITTER_ACCOUNTS` to a comma-separated list such as `ittybits_bot` so the bot can continue processing other collections without attempting to post from that account.
+
+### Bitcoin Ordinals
+
+Configure `ORD_COLLECTION_ROUTES` as a JSON object mapping ORD.NET collection slugs to the bot's Buffer posting accounts, for example `{"pizza-comrades":"NoMoreLabsSales"}`.
+
+For automatic renewal, configure `ORD_ORDINALS_ADDRESS`, `ORD_PAYMENT_ADDRESS`, and `ORD_ORDINALS_WIF`. Set `ORD_PAYMENT_WIF` when the payment address uses a separate key. The WIFs are compressed Bitcoin mainnet private keys. Use a dedicated API wallet and store the WIFs as secrets. The payment address needs at least 0.001 BTC confirmed for ORD.NET to issue a token. The worker signs ORD.NET login challenges and renews its in-memory session before expiry or after a rejected read. It does not construct or submit Bitcoin transactions. For an externally renewed session, set `ORD_SESSION_TOKEN_FILE`, or use `ORD_SESSION_TOKEN` for a one-off test. These manual settings take precedence over wallet credentials.
+
+The default dry run prints one formatted confirmed sale per collection and makes no Buffer requests. Set `ORD_DRY_RUN=0` to enable publishing and make sure the account has a Buffer channel configured. Posting uses the existing account pacing and the public ORD.NET item link.
+
+Publishing stores a checkpoint per collection on Railway's persistent volume. For local runs, `ORD_STATE_DIR` can point to an existing writable directory. A new collection starts with sales confirmed since startup. Set `ORD_BACKFILL_FROM` to an ISO 8601 timestamp before creating the first checkpoint to include historical sales. The worker processes each collection oldest first.
