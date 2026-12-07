@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { AbiEvent, createPublicClient, encodeEventTopics, fallback, fromHex, http, Log, parseAbiItem } from 'viem';
 import { mainnet } from 'viem/chains';
@@ -7,7 +7,6 @@ import { UtilService } from '@/services/util.service';
 
 import { Market, MarketplaceEvent } from '@/models/evm';
 
-import EventEmitter from 'events';
 import { config } from 'dotenv';
 config();
 
@@ -17,8 +16,15 @@ config();
 @Injectable()
 export class EvmService {
 
+  private readonly ankrKey = process.env.ANKR_API_KEY?.trim();
+  readonly saleScanChunkSize = this.ankrKey ? 3000 : 5000;
+
   private readonly rpcUrls = [...new Set(
-    [process.env.RPC_URL, ...(process.env.RPC_URLS ?? '').split(',')]
+    [
+      this.ankrKey ? `https://rpc.ankr.com/eth/${encodeURIComponent(this.ankrKey)}` : undefined,
+      process.env.RPC_URL,
+      ...(process.env.RPC_URLS ?? '').split(','),
+    ]
       .map(url => url?.trim())
       .filter(Boolean),
   )];
@@ -96,7 +102,7 @@ export class EvmService {
     markets: Market[],
     blockRange: number | { startBlock: number; endBlock: number } = 100_000,
     onChunkProcessed?: (logs: Array<{ log: Log; market: Market; event: MarketplaceEvent }>, toBlock: bigint) => Promise<void>,
-    options?: { chunkSize: number; stopOnError: boolean },
+    options?: { chunkSize: number; stopOnError: boolean; live?: boolean },
   ) {
     let startBlock: bigint;
     let endBlock: bigint;
@@ -130,7 +136,9 @@ export class EvmService {
       
       processedBlocks += (toBlock - fromBlock + BigInt(1));
       const progress = Number((processedBlocks * BigInt(100)) / totalBlocks);
-      console.log(`Processing blocks ${fromBlock} - ${toBlock} (${progress}% complete)`);
+      if (!options?.live) {
+        console.log(`Processing blocks ${fromBlock} - ${toBlock} (${progress}% complete)`);
+      }
       
       try {
         // Query all marketplaces at once
@@ -173,11 +181,13 @@ export class EvmService {
         }
         
         // Small delay to be nice to the RPC provider
-        await new Promise(resolve => setTimeout(resolve, 100));
+        if (!options?.live) await new Promise(resolve => setTimeout(resolve, 100));
         
       } catch (error) {
         if (options?.stopOnError) {
-          throw new Error(`Backfill stopped in blocks ${fromBlock}-${toBlock} (${error.name})`);
+          const scan = options.live ? 'Live scan' : 'Backfill';
+          const status = typeof error.status === 'number' ? `, HTTP ${error.status}` : '';
+          throw new Error(`${scan} stopped in blocks ${fromBlock}-${toBlock} (${error.name}${status})`);
         }
         console.error(`Failed to get logs for blocks ${fromBlock}-${toBlock}:`, error);
         // Continue with next batch rather than failing completely
@@ -185,31 +195,8 @@ export class EvmService {
     }
   }
 
-  /**
-   * Sets up a subscription to watch for new events from a contract
-   * @param market The marketplace configuration containing the contract address
-   * @param marketEvent The marketplace event configuration containing the event signature and parameters to watch
-   * @returns EventEmitter that emits 'event' when new matching logs occur, with cleanup handler to unsubscribe
-   */
-  watchEvent(market: Market, marketEvent: MarketplaceEvent): EventEmitter {
-    const emitter = new EventEmitter();
-    
-    const unwatch = this.client.watchEvent({
-      address: market.address,
-      event: parseAbiItem(marketEvent.signature) as AbiEvent,
-      onLogs: logs => emitter.emit('event', logs),
-      onError: error => {
-        // Detailed RPC errors can include credentials embedded in the URL.
-        Logger.error(`Polling ${market.marketplaceName} / ${marketEvent.name} failed (${error.name})`, 'EvmService');
-      },
-    });
-
-    emitter.on('cleanup', () => {
-      unwatch();
-      emitter.removeAllListeners();
-    });
-
-    return emitter;
+  getLatestBlock(): Promise<bigint> {
+    return this.client.getBlockNumber();
   }
 
   /**

@@ -105,36 +105,64 @@ export class AppService implements OnApplicationBootstrap {
         }
         await checkpoint(Number(toBlock) + 1, -1);
       },
-      { chunkSize: 5000, stopOnError: true },
+      { chunkSize: this.evmSvc.saleScanChunkSize, stopOnError: true },
     );
     Logger.log(`Sale backfill completed through block ${endBlock}`, 'AppService');
   }
 
-  /**
-   * Sets up event watchers for all configured marketplace events
-   * 
-   * Iterates through each marketplace and its associated events, creating event listeners
-   * that will trigger when sales occur.
-   */
-  async watchEvents() {
-    // Iterate markets
-    for (const market of markets) {
-      // Iterate events for each market
-      for (const marketEvent of market.events) {
-        // Example usage
-        const eventEmitter = this.evmSvc.watchEvent(market, marketEvent);
-        Logger.log(`Watching event <${marketEvent.name}> on ${market.marketplaceName}`, 'AppService');
-        eventEmitter.on('event', async (logs: Log[]) => {
-          for (const log of logs) {
+  private watchEvents() {
+    const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH;
+    const checkpoint = volume ? join(volume, 'sales-live-block') : undefined;
+    let lastBlock: bigint | undefined;
+    const saveBlock = async (block: bigint) => {
+      if (checkpoint) {
+        await writeFile(`${checkpoint}.tmp`, block.toString());
+        await rename(`${checkpoint}.tmp`, checkpoint);
+      }
+      lastBlock = block;
+    };
+
+    const poll = async () => {
+      try {
+        const head = await this.evmSvc.getLatestBlock();
+        if (lastBlock == null) {
+          let start = head;
+          if (checkpoint) {
             try {
-              await this.handleEvent(market, marketEvent, [log]);
+              const saved = (await readFile(checkpoint, 'utf8')).trim();
+              if (!/^\d+$/.test(saved)) throw new Error('Invalid live checkpoint');
+              start = BigInt(saved);
             } catch (error) {
-              Logger.error(error, undefined, 'AppService');
+              if (error.code !== 'ENOENT') throw error;
             }
           }
-        });
+          await saveBlock(start);
+          Logger.log(`Live scan tracking ${markets.length} marketplaces from block ${start} on a 60-second interval`, 'AppService');
+        }
+        if (head <= lastBlock) return;
+
+        await this.evmSvc.indexPreviousEventsMultiMarket(
+          markets,
+          { startBlock: Number(lastBlock + BigInt(1)), endBlock: Number(head) },
+          async (logs, toBlock) => {
+            for (const { log, market, event } of this.sortLogsInChainOrder(logs)) {
+              try {
+                await this.handleEvent(market, event, [log]);
+              } catch (error) {
+                Logger.error(`Live sale ${log.transactionHash} failed (${error.name})`, 'AppService');
+              }
+            }
+            await saveBlock(toBlock);
+          },
+          { chunkSize: this.evmSvc.saleScanChunkSize, stopOnError: true, live: true },
+        );
+      } catch (error) {
+        Logger.error(`Combined live polling failed (${error.name})`, 'AppService');
+      } finally {
+        setTimeout(poll, 60_000);
       }
-    }
+    };
+    void poll();
   }
 
   private enqueueEventHandling(
