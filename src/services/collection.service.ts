@@ -1,4 +1,6 @@
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { UtilService } from '@/services/util.service';
 import { DataService } from '@/services/data.service';
@@ -127,14 +129,19 @@ export class CollectionService implements OnModuleInit {
   async loadSupportedCollections() {
     try {
       for (const collection of collections) {
-        const response = await fetch(collection.metadataUrl);
-        if (!response.ok) {
-          throw new Error(`Failed to fetch collection: ${collection}`);
-        }
-
         // TODO: Fix this
         // Currently supports standard metadata, etherphunk market metadata, and emblem vault metadata
-        const data = await response.json() as JSONCollection | any;
+        let data: JSONCollection | any;
+        if (collection.metadataFile) {
+          const filename = join(__dirname, '..', 'assets', 'collections', collection.metadataFile);
+          data = JSON.parse(await readFile(filename, 'utf8'));
+        } else {
+          const response = await fetch(collection.metadataUrl);
+          if (!response.ok) {
+            throw new Error(`Failed to fetch collection metadata from ${collection.metadataUrl} (HTTP ${response.status})`);
+          }
+          data = await response.json();
+        }
 
         const collectionName = data.name;
         const collectionImageHash = this.utilSvc.extractHex(

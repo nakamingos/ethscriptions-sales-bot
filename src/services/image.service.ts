@@ -287,7 +287,7 @@ export class ImageService {
   }
 
   private async loadDataUriBuffer(imageUri: string): Promise<Buffer> {
-    const match = imageUri.match(/^data:([^;,]+)?(?:;charset=[^;,]+)?(?:;(base64))?,(.*)$/s);
+    const match = imageUri.match(/^data:([^;,]+)?(?:;[^;,=]+=[^;,]*)*(?:;(base64))?,(.*)$/s);
     if (!match) {
       throw new Error('Invalid data URI');
     }

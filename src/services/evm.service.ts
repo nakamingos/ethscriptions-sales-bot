@@ -233,6 +233,9 @@ export class EvmService {
    */
   async getInscriptionImageFromHashId(hashId: `0x${string}`): Promise<string | null> {
     const tx = await this.client.getTransaction({ hash: hashId });
+    if (tx.input.startsWith('0x0064006100740061003a') || tx.input.startsWith('0xfeff')) {
+      return new TextDecoder('utf-16be').decode(fromHex(tx.input, 'bytes')) || null;
+    }
     const dataURI = fromHex(tx.input, 'string');
     return dataURI || null;
   }

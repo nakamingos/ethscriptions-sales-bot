@@ -1,0 +1,194 @@
+{
+  "name": "Letterpunks",
+  "logo_image": "esc://ethscriptions/0x8dc29753a909faffaaa160dd48a10b5abfc5adcdb623f0ae614291634a74ecf0/data",
+  "website_url": "https://nomorelabs.xyz",
+  "background_color": "#C3FF00",
+  "collection_items": [
+    {
+      "id": "0x8dc29753a909faffaaa160dd48a10b5abfc5adcdb623f0ae614291634a74ecf0",
+      "item_index": 1,
+      "sha": "c8688fd7bbbf0fd3305497c4019fdc0fd8c22aafe2448b736f4e0693b3db6d42",
+      "name": "Letterpunk A"
+    },
+    {
+      "id": "0xd83d05833b649b29e5a2d255fb63c2f6591fe33e3142ae37c4034fd746138552",
+      "item_index": 2,
+      "sha": "6ccc18a64bce0bcb4282ae99b68fc56d19dbefdaec1ecfbb3e292efd7ac67191",
+      "name": "Letterpunk B"
+    },
+    {
+      "id": "0x1266eacff22371ab835fbf0335e721c266e192ea1484dbc2665f9b771b7b5138",
+      "item_index": 3,
+      "sha": "890c4c2068e6b6abce0b56ec1445b556c50b2b3694785b661d404cd971d65f48",
+      "name": "Letterpunk C"
+    },
+    {
+      "id": "0xa33022510fcbd042b13b27a3d6dec7eccff24af768c931771709a50a3c901576",
+      "item_index": 4,
+      "sha": "7cda28c4397ae9175ee8de2ab6995fe23fdf31e4e5a99fce98279c53340711ed",
+      "name": "Letterpunk D"
+    },
+    {
+      "id": "0xaf47b3de94a01fd606eaef1a9dd70b6db1a6bfdbcd484f44ce21aa0e849db047",
+      "item_index": 5,
+      "sha": "10617d476d70cc6dc0e931991f2f057ed97de8a2c05d20b2fb41337b7dee2d26",
+      "name": "Letterpunk E"
+    },
+    {
+      "id": "0xf9c702d8857486d56a86556e7ed589c13bf65866896a523f8b6dbd836f444746",
+      "item_index": 6,
+      "sha": "063483142d8f72d96d99855dd67ed227febf5a0824c2b77643249eae764471eb",
+      "name": "Letterpunk F"
+    },
+    {
+      "id": "0xd020b80a69897edaa419a64f9fd2ceb9c0af7ac1231eb4fc063cc5a4b098e031",
+      "item_index": 7,
+      "sha": "ba5a1f8992e6a846c77c01054bbabdf72f5c45122ac0e51538056d1137a3511f",
+      "name": "Letterpunk G"
+    },
+    {
+      "id": "0xf9b65ebef2dbae369ae33413ed6ad020bef0ae5480195c4c81d845fecbc6642f",
+      "item_index": 8,
+      "sha": "23f288366f2b5449832b6610c76b25911d7fae1a646ceb732be8c233bb33c71d",
+      "name": "Letterpunk H"
+    },
+    {
+      "id": "0x0048c1eb17a1f021ae6a21b08bbad3e5ac2ed0ede86e6ba81cac017cec74ae95",
+      "item_index": 9,
+      "sha": "8941e4dbfa807fb0fc0c320d9e014e9131900e6be53e9b8780ce0a15ba75f482",
+      "name": "Letterpunk I"
+    },
+    {
+      "id": "0x4e5609814d47a5aee83f4544e12c941d6b5c91ee6365d576b06fecce77a63271",
+      "item_index": 10,
+      "sha": "f7a8de5beae40be6d0f748adcddd5ff22457702e7fe22533680109e50bc41c52",
+      "name": "Letterpunk J"
+    },
+    {
+      "id": "0x2a57d1fc908331fb682ca4abfaad9e61da2566450a352cb26c15644a28b9f57d",
+      "item_index": 11,
+      "sha": "d2e4d27438fd2c5bc8531cb3061a9abcfa98bfeec522c2545573405b0ce43cf4",
+      "name": "Letterpunk K"
+    },
+    {
+      "id": "0x5d962e263cdc5b51fa7434a0920e751f8a6f0c3031f9bc36eb8cd22ae91d9040",
+      "item_index": 12,
+      "sha": "90171f0be9d76e9bcd31e3f811706fdea02c8340060397c42380eb7d9764060f",
+      "name": "Letterpunk L"
+    },
+    {
+      "id": "0x750cacabc4131d23717514cc9b342bdc4c147802d4a4129e4e8d291c8780b589",
+      "item_index": 13,
+      "sha": "446a1ebaef42a80d94c54942efd4a176becb73a19b56448e3462eac400cf7ae7",
+      "name": "Letterpunk M"
+    },
+    {
+      "id": "0xb0e5fc0e1876a65f839c12831c02b80be7abf7cf02d0cc99fdf591811267bf0b",
+      "item_index": 14,
+      "sha": "e26a66df5cbc331b49e4bfa8e373a497c76dac75c1a8ce15d6572045f81e194d",
+      "name": "Letterpunk N"
+    },
+    {
+      "id": "0x2447085107ca46e88cabc6289e73d42ff52ce2ff90550ffb9011fc93cda7bebd",
+      "item_index": 15,
+      "sha": "2e81ee16524cb7a230211a223b580b4ef9f6df0aa63894c9d7e48873fa09165f",
+      "name": "Letterpunk O"
+    },
+    {
+      "id": "0xd2bfda5f401ec54fac79b4f3a3ef95f0870cf9b88a27d7966ab305e56bb444f4",
+      "item_index": 16,
+      "sha": "d62647089f57d27526abf25aa8e681228d64fe9d4afae831a4f5fbb75805899b",
+      "name": "Letterpunk P"
+    },
+    {
+      "id": "0x55d752a8942143341abd0744857660f8f5390333ca7099ef35c8164946ff0626",
+      "item_index": 17,
+      "sha": "d3b1b2fec6270a0621b3107940ab3a7fcf4d2d3251021829eb1079692d050568",
+      "name": "Letterpunk Q"
+    },
+    {
+      "id": "0x1dc7d57e83168e0c2f56b4e2476749d792fb613e927b0a2a298d4bd7a2760057",
+      "item_index": 18,
+      "sha": "48c95c379f02241f4cfdb456c4113de8bd2f4faf37e156a5dc9580ad29d76959",
+      "name": "Letterpunk R"
+    },
+    {
+      "id": "0xe97ef32a1a3a1bde752496003e823e01050b5e304123f9fa86cc2602030619e9",
+      "item_index": 19,
+      "sha": "18ec520746750810bdf0ef0d9d2be40c3cf8644e5a2c770e59e1079edcb03689",
+      "name": "Letterpunk S"
+    },
+    {
+      "id": "0x113d5c4cebb868e1913d26076208b4115596c7265405322089a706c73badc7ca",
+      "item_index": 20,
+      "sha": "b8bcc8a360909f07d56e62c80e611cb18fafbe8b11be2af867fc9ec014d04b42",
+      "name": "Letterpunk T"
+    },
+    {
+      "id": "0x984d316590dc8ed93ad181fa36ef7734f619fa3b783f86284016d730ea516183",
+      "item_index": 21,
+      "sha": "cd4a23a8411054b52d8bc816dc22dc2b3c69798a0054f70549f8304c4719cc13",
+      "name": "Letterpunk U"
+    },
+    {
+      "id": "0xdd4fb772be2010ac399ed3c54c52d9fa6d4d660abcb5c6a29003e3fd85c8216e",
+      "item_index": 22,
+      "sha": "d82e50a74a924759dda1f70c32dc11cf55c4fbaa26349994c098713aacf186a7",
+      "name": "Letterpunk V"
+    },
+    {
+      "id": "0xa62e56677740f75b1eace3fb2b5e150afd530a43aa2492825123450232b645cc",
+      "item_index": 23,
+      "sha": "cbff459a719e1f6d5452b1d99fc796c460f9cea8fe9d681121d90278044a3039",
+      "name": "Letterpunk W"
+    },
+    {
+      "id": "0x44fd7de351aea7df7c66f9a8538be7a968b9d52896af1b108f47f3cbbb48f54f",
+      "item_index": 24,
+      "sha": "ee7f83e816108f896020d19e8983291b66f2b2a3e7f5ae029cc83a42f9761f6b",
+      "name": "Letterpunk X"
+    },
+    {
+      "id": "0x940bc24a2238b40b96354e4def3aff2156439ea4b714c52b5c1dd5ce2fe8e8e7",
+      "item_index": 25,
+      "sha": "0073c226793069f43fcce863fa5d0284f7e0149dcd2d99c6b31b24eee022b8c4",
+      "name": "Letterpunk Y"
+    },
+    {
+      "id": "0x94ef41beaa1274e5bcf072e71bd4395a3c5230e7f04b98ecef1d2610d73c8e2b",
+      "item_index": 26,
+      "sha": "9523dd37a0fa128b0879b1b4d28050e2c3303da371af9af50c04e3f8c432e016",
+      "name": "Letterpunk Z"
+    },
+    {
+      "id": "0x10bef959db9b3ac6c052accd94ffd569573ce70c79d8668424764d69a754c7b5",
+      "item_index": 27,
+      "sha": "f8a551c18b151e993924e0cf1c3c9fed77c563718342e0963c0f5fad9a40a749",
+      "name": "Letterpunk &"
+    },
+    {
+      "id": "0xd3b1b06d1f7096a792eeff90e28b0108500b1b52720c896c3ee8f67843891b48",
+      "item_index": 28,
+      "sha": "b6a84e05a6d8104a492f0489fc77a09f792d02c38031126789227d2ddba1c428",
+      "name": "Letterpunk $"
+    },
+    {
+      "id": "0x3cb0c924b0e0d01dc035ee98459db3c12a4496b2bd6df17df61edb5958717c5f",
+      "item_index": 29,
+      "sha": "2a030b7a20704a03d4892f7347a6d0baa6f984f6ae6daf9ef355452c86aa5b61",
+      "name": "Letterpunk #"
+    },
+    {
+      "id": "0x10aa73ddb78f3e3663ae662d6d76b4d9ea274477ce580b9c2f273a54008f9be8",
+      "item_index": 30,
+      "sha": "bb1ebe215deeebfaea71046835960e4d3e86316b60d24fc18b6942db4f3079a5",
+      "name": "Letterpunk BTC"
+    },
+    {
+      "id": "0x3fa362b2c80e8ef66384cae46b14307a816db383d9352b1a205876ae884fe9ea",
+      "item_index": 31,
+      "sha": "3a1f7af2eaeb404134ab21eebb01a073ba1630f046d7091bb393b640a5810435",
+      "name": "Letterpunk ETH"
+    }
+  ]
+}

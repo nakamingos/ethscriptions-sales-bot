@@ -1,0 +1,44 @@
+{
+  "name": "24px",
+  "logo_image": "esc://ethscriptions/0xb23c87f302aaf5da814b21c84783ec42fc9c4e816f1055ded936c9ca5e51fadf/data",
+  "website_url": "https://nomorelabs.xyz",
+  "background_color": "#C3FF00",
+  "collection_items": [
+    {
+      "id": "0xf93c9ae954bcfac421de374d390aa57c49a724e9c07cfbd336b7be89d5436f2d",
+      "item_index": 1,
+      "sha": "c86b2f1102e082fedaca5df0ed624eebaa0b07ba69025a826d13d235ef88f6ee",
+      "name": "Creation of Adam"
+    },
+    {
+      "id": "0xcfad1acb066bb55ce5f116d67ec5e3daa4b6682b3df4213d2fd9acdc1204d314",
+      "item_index": 2,
+      "sha": "faa2718113262323da55f848e268e486d44ddc402bb8c75d4a9cc5fe3edb3b56",
+      "name": "The Birth of Venus"
+    },
+    {
+      "id": "0xa2beb1d42e8ca33131b65426caafff79c58f1ff4706f96774c73afc314cf29ec",
+      "item_index": 3,
+      "sha": "e6eca0336291744801b460f9fa27fab37274f72a57bfe47a54b4f6edd651df0a",
+      "name": "Starry Night"
+    },
+    {
+      "id": "0xb23c87f302aaf5da814b21c84783ec42fc9c4e816f1055ded936c9ca5e51fadf",
+      "item_index": 4,
+      "sha": "78c1ac953a1a169a3edd4161c23a19f19c82b8c11b84eda579b67c0725bf103f",
+      "name": "Mona Lisa"
+    },
+    {
+      "id": "0x0be44e34a125a1755a2980a61bee411cc7d20279c5958f69bfb6b4f7671869ad",
+      "item_index": 5,
+      "sha": "21a47ada2ea055dfb77874cc2bfb13a1f83bc2cfab1f8eba3e7b269502d7f2c2",
+      "name": "Girl with a Pearl Earring"
+    },
+    {
+      "id": "0x4dfbabb90db81ab19e19462658db740114fa541a854708528299b216c12d974f",
+      "item_index": 6,
+      "sha": "e0541cd049d8d4d200de0c4c5b51aabe019949acde2a370f3e29f74f5a1cc944",
+      "name": "The Scream"
+    }
+  ]
+}

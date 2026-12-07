@@ -20,6 +20,18 @@ export const collections = [
     twitterAccount: "NoMoreLabsSales", // Replace with actual Twitter account
   },
   {
+    metadataFile: "nml-death-certificates.json",
+    twitterAccount: "NoMoreLabsSales",
+  },
+  {
+    metadataFile: "24px.json",
+    twitterAccount: "NoMoreLabsSales",
+  },
+  {
+    metadataFile: "letterpunks.json",
+    twitterAccount: "NoMoreLabsSales",
+  },
+  {
     metadataUrl: "https://raw.githubusercontent.com/Snepsid/EVM-Sales-Bot/refs/heads/main/currated-metadata/ittybits.json",
     twitterAccount: "ittybits_bot", // Replace with actual Twitter account
   }
