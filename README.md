@@ -150,3 +150,5 @@ For automatic renewal, configure `ORD_ORDINALS_ADDRESS`, `ORD_PAYMENT_ADDRESS`, 
 The default dry run prints one formatted confirmed sale per collection and makes no Buffer requests. Set `ORD_DRY_RUN=0` to enable publishing and make sure the account has a Buffer channel configured. Posting uses the existing account pacing and the public ORD.NET item link.
 
 Publishing stores a checkpoint per collection on Railway's persistent volume. For local runs, `ORD_STATE_DIR` can point to an existing writable directory. A new collection starts with sales confirmed since startup. Set `ORD_BACKFILL_FROM` to an ISO 8601 timestamp before creating the first checkpoint to include historical sales. The worker processes each collection oldest first.
+
+With `ORD_SYNC_ETH_BACKFILL=1` and a configured `BACKFILL_RANGE`, the main Ethereum backfill inserts Ordinals sales for the same posting account by their Bitcoin confirmation times, starting at its current Ethereum checkpoint. The merged backfill stores Ordinals progress separately on the volume. Ordinals sales after the Ethereum range's end time are handled by the live watcher.

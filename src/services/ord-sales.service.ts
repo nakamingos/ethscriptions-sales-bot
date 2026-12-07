@@ -33,6 +33,11 @@ interface SaleCheckpoint {
   backfillBefore: number;
 }
 
+export interface OrdBackfillMerge {
+  nextTime(): number | undefined;
+  publishThrough(time: number): Promise<void>;
+}
+
 @Injectable()
 export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly logger = new Logger(OrdSalesService.name);
@@ -46,6 +51,7 @@ export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShu
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private stopped = false;
   private nextReadAt = 0;
+  private liveStarted = false;
 
   constructor(
     private readonly twitterSvc: TwitterService,
@@ -54,44 +60,98 @@ export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShu
   ) {}
 
   onApplicationBootstrap(): void {
-    const routes = process.env.ORD_COLLECTION_ROUTES;
-    if (!routes) return;
+    if (!process.env.ORD_COLLECTION_ROUTES) return;
 
     try {
-      const entries = Object.entries(JSON.parse(routes));
-      if (!entries.length || entries.some(([slug, account]) =>
-        !/^[a-z0-9_-]+$/.test(slug) || typeof account !== 'string' || !/^[a-z0-9_]+$/i.test(account))) {
-        throw new Error('ORD_COLLECTION_ROUTES must map collection slugs to posting accounts');
-      }
-
       const dryRun = process.env.ORD_DRY_RUN !== '0';
-      const stateDir = process.env.ORD_STATE_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH;
+      if (!dryRun && process.env.ORD_SYNC_ETH_BACKFILL === '1') return;
+
       const backfillFrom = process.env.ORD_BACKFILL_FROM;
       const start = backfillFrom ? Date.parse(backfillFrom) : undefined;
       if (backfillFrom && !Number.isFinite(start)) throw new Error('Invalid ORD_BACKFILL_FROM timestamp');
-      if (!dryRun && (!stateDir || process.env.TWITTER_ENABLED !== '1')) {
-        throw new Error('ORD publishing needs persistent storage and TWITTER_ENABLED=1');
-      }
-
-      for (const [slug, accountName] of entries) {
-        const account = accountName as string;
-        if (!dryRun && !process.env[`${account}_BUFFER_CHANNEL_ID`]) {
-          this.logger.error(`ORD.NET route ${slug} requires a Buffer channel for ${account}`);
-          continue;
-        }
-        if ((process.env.DISABLED_TWITTER_ACCOUNTS ?? '').split(',').some(name => name.trim() === account)) {
-          this.logger.log(`ORD.NET route ${slug} is paused because ${account} is disabled`);
-          continue;
-        }
-        if (dryRun) {
-          void this.preview(slug);
-        } else {
-          this.watch(slug, account, join(stateDir, `ord-sales-${slug}.json`), start);
-        }
+      const routes = this.routes(dryRun);
+      if (dryRun) {
+        for (const [slug] of routes) void this.preview(slug);
+      } else {
+        this.startLive(routes, this.stateDir(), start);
       }
     } catch (error) {
       this.logger.error(`ORD.NET setup failed: ${error.message}`);
     }
+  }
+
+  private routes(dryRun = false): Array<[string, string]> {
+    const entries = Object.entries(JSON.parse(process.env.ORD_COLLECTION_ROUTES || '{}'));
+    if (!entries.length || entries.some(([slug, account]) =>
+      !/^[a-z0-9_-]+$/.test(slug) || typeof account !== 'string' || !/^[a-z0-9_]+$/i.test(account))) {
+      throw new Error('ORD_COLLECTION_ROUTES must map collection slugs to posting accounts');
+    }
+    const disabled = (process.env.DISABLED_TWITTER_ACCOUNTS ?? '').split(',').map(name => name.trim());
+    return (entries as Array<[string, string]>).filter(([slug, account]) => {
+      if (!dryRun && !process.env[`${account}_BUFFER_CHANNEL_ID`]) {
+        this.logger.error(`ORD.NET route ${slug} requires a Buffer channel for ${account}`);
+        return false;
+      }
+      if (disabled.includes(account)) {
+        this.logger.log(`ORD.NET route ${slug} is paused because ${account} is disabled`);
+        return false;
+      }
+      return true;
+    });
+  }
+
+  private stateDir(): string {
+    const dir = process.env.ORD_STATE_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH;
+    if (!dir || process.env.TWITTER_ENABLED !== '1') {
+      throw new Error('ORD publishing needs persistent storage and TWITTER_ENABLED=1');
+    }
+    return dir;
+  }
+
+  private startLive(routes: Array<[string, string]>, dir: string, start?: number, liveOnly = false): void {
+    if (this.liveStarted) return;
+    this.liveStarted = true;
+    for (const [slug, account] of routes) {
+      this.watch(slug, account, join(dir, `ord-sales-${slug}.json`), start, liveOnly);
+    }
+  }
+
+  async prepareEthBackfill(start: number, end: number): Promise<OrdBackfillMerge> {
+    const routes = this.routes();
+    if (!routes.length) throw new Error('No active ORD.NET routes for the interleaved backfill');
+    const dir = this.stateDir();
+    const filename = join(dir, 'ord-eth-backfill.json');
+    const state = await this.loadCheckpoint(filename, start, end + 1);
+    if (state.time < start) {
+      state.time = start;
+      state.idsAtTime = [];
+      await this.saveCheckpoint(filename, state);
+    }
+
+    const pending = new Map<string, { sale: OrdSale; account: string; time: number }>();
+    for (const [slug, account] of routes) {
+      const sales = await this.readPendingSales(slug, state, end, account);
+      for (const [key, sale] of sales) {
+        pending.set(key, { sale, account, time: Date.parse(sale.soldAt) });
+      }
+    }
+    const ordered = [...pending].sort((a, b) => a[1].time - b[1].time);
+    let index = 0;
+    const first = ordered[0]?.[1].time;
+    this.logger.log(`ORD.NET merge queued ${ordered.length} sales across ${routes.length} collections` +
+      (first == null ? '' : `, first confirmed at ${new Date(first).toISOString()}`));
+    this.startLive(routes, dir, end + 1, true);
+
+    return {
+      nextTime: () => ordered[index]?.[1].time,
+      publishThrough: async time => {
+        while (index < ordered.length && ordered[index][1].time <= time) {
+          const [key, { sale, account, time: soldAt }] = ordered[index];
+          await this.publishSale(sale, account, key, soldAt, filename, state);
+          index++;
+        }
+      },
+    };
   }
 
   onApplicationShutdown(): void {
@@ -115,11 +175,11 @@ export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShu
     }
   }
 
-  private watch(slug: string, account: string, filename: string, start?: number): void {
+  private watch(slug: string, account: string, filename: string, start?: number, liveOnly = false): void {
     const poll = async () => {
       let delay = 60_000;
       try {
-        await this.processSales(slug, account, filename, start);
+        await this.processSales(slug, account, filename, start, liveOnly);
       } catch (error) {
         this.logger.error(`ORD.NET scan for ${slug} failed: ${error.message}`);
         delay = Math.max(delay, error.retryAfterMs ?? 0);
@@ -175,21 +235,23 @@ export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShu
     return page;
   }
 
-  private async processSales(slug: string, account: string, filename: string, start?: number): Promise<void> {
-    let state: SaleCheckpoint;
+  private async loadCheckpoint(filename: string, start: number, backfillBefore: number): Promise<SaleCheckpoint> {
     try {
-      state = JSON.parse(await readFile(filename, 'utf8')) as SaleCheckpoint;
+      const state = JSON.parse(await readFile(filename, 'utf8')) as SaleCheckpoint;
       if (!Number.isFinite(state.time) || !Number.isFinite(state.backfillBefore) ||
           !Array.isArray(state.idsAtTime) || !state.idsAtTime.every(id => typeof id === 'string')) {
         throw new Error('Invalid ORD.NET checkpoint');
       }
+      return state;
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
-      const now = Date.now();
-      state = { time: start ?? now, idsAtTime: [], backfillBefore: now };
+      const state = { time: start, idsAtTime: [], backfillBefore };
       await this.saveCheckpoint(filename, state);
+      return state;
     }
+  }
 
+  private async readPendingSales(slug: string, state: SaleCheckpoint, until = Infinity, account?: string) {
     const sales = new Map<string, OrdSale>();
     const visited = new Set<string>();
     let cursor: string | undefined;
@@ -198,8 +260,8 @@ export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShu
       for (const sale of page.sales) {
         if (!this.isValidSale(sale, slug)) continue;
         const time = Date.parse(sale.soldAt);
-        const key = this.saleKey(sale);
-        if (time > state.time || (time === state.time && !state.idsAtTime.includes(key))) {
+        const key = account ? `${account}:${this.saleKey(sale)}` : this.saleKey(sale);
+        if (time <= until && (time > state.time || (time === state.time && !state.idsAtTime.includes(key)))) {
           sales.set(key, sale);
         }
       }
@@ -210,16 +272,28 @@ export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShu
       visited.add(next);
       cursor = next;
     }
+    return sales;
+  }
 
+  private async processSales(slug: string, account: string, filename: string, start?: number, liveOnly = false): Promise<void> {
+    const now = Date.now();
+    const state = await this.loadCheckpoint(filename, start ?? now, liveOnly ? start ?? now : now);
+    const sales = await this.readPendingSales(slug, state);
     const ordered = [...sales].sort((a, b) => Date.parse(a[1].soldAt) - Date.parse(b[1].soldAt));
     for (const [key, sale] of ordered) {
       if (this.stopped) return;
       const time = Date.parse(sale.soldAt);
-      await this.twitterSvc.sendTweet(this.formatSale(sale), account, { paced: time < state.backfillBefore });
-      state.idsAtTime = time === state.time ? [...state.idsAtTime, key] : [key];
-      state.time = time;
-      await this.saveCheckpoint(filename, state);
+      await this.publishSale(sale, account, key, time, filename, state);
     }
+  }
+
+  private async publishSale(
+    sale: OrdSale, account: string, key: string, time: number, filename: string, state: SaleCheckpoint,
+  ): Promise<void> {
+    await this.twitterSvc.sendTweet(this.formatSale(sale), account, { paced: time < state.backfillBefore });
+    state.idsAtTime = time === state.time ? [...state.idsAtTime, key] : [key];
+    state.time = time;
+    await this.saveCheckpoint(filename, state);
   }
 
   private async saveCheckpoint(filename: string, state: SaleCheckpoint): Promise<void> {

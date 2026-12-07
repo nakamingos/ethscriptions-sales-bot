@@ -13,6 +13,7 @@ import { ImageService } from '@/services/image.service';
 import { CollectionService } from '@/services/collection.service';
 import { UtilService } from '@/services/util.service';
 import { SaleHistoryService, SellerCost } from '@/services/sale-history.service';
+import { OrdSalesService } from '@/services/ord-sales.service';
 
 import { NotificationMessage } from '@/models/notification';
 import { Market, MarketplaceEvent } from '@/models/evm';
@@ -38,6 +39,7 @@ export class AppService implements OnApplicationBootstrap {
     private readonly collectionSvc: CollectionService,
     private readonly utilSvc: UtilService,
     private readonly saleHistorySvc: SaleHistoryService,
+    private readonly ordSalesSvc: OrdSalesService,
   ) {}
 
   onApplicationBootstrap() {
@@ -106,20 +108,52 @@ export class AppService implements OnApplicationBootstrap {
     };
     await checkpoint(cursor.block, cursor.logIndex);
     Logger.log(`Resuming ${account?.only ? `${account.only} ` : ''}sale backfill at block ${cursor.block} through ${endBlock}`, 'AppService');
+    let ordinals: Awaited<ReturnType<OrdSalesService['prepareEthBackfill']>> | undefined;
+    let endTime: number | undefined;
+    if (!account?.only && process.env.ORD_SYNC_ETH_BACKFILL === '1' && process.env.ORD_DRY_RUN === '0') {
+      const [startTimestamp, endTimestamp] = await Promise.all([
+        this.evmSvc.getBlockTimestamp(BigInt(Math.min(cursor.block, endBlock))),
+        this.evmSvc.getBlockTimestamp(BigInt(endBlock)),
+      ]);
+      endTime = endTimestamp * 1000;
+      Logger.log(`Synchronizing ORD.NET backfill to Ethereum block ${cursor.block} (${new Date(startTimestamp * 1000).toISOString()})`, 'AppService');
+      ordinals = await this.ordSalesSvc.prepareEthBackfill(startTimestamp * 1000, endTime);
+    }
+
     await this.evmSvc.indexPreviousEventsMultiMarket(
       markets,
       { startBlock: cursor.block, endBlock },
       async (logs, toBlock) => {
+        const nextOrdinalTime = ordinals?.nextTime();
+        const chunkEnd = nextOrdinalTime == null ? undefined : await this.evmSvc.getBlockTimestamp(toBlock);
+        const mergeInChunk = chunkEnd != null && nextOrdinalTime <= chunkEnd * 1000;
+        let timestampBlock: bigint | undefined;
+        let blockTimestamp: number | undefined;
         for (const { log, market, event } of this.sortLogsInChainOrder(logs)) {
           const block = Number(log.blockNumber);
           if (block === cursor.block && log.logIndex <= cursor.logIndex) continue;
-          await this.handleEvent(market, event, [log], { pacedPost: true, account });
+          if (mergeInChunk && ordinals.nextTime() != null) {
+            if (timestampBlock !== log.blockNumber) {
+              timestampBlock = log.blockNumber;
+              blockTimestamp = log.blockNumber === toBlock
+                ? chunkEnd
+                : await this.evmSvc.getBlockTimestamp(log.blockNumber);
+            }
+            await ordinals.publishThrough(blockTimestamp * 1000);
+          }
+          await this.handleEvent(market, event, [log], {
+            pacedPost: true,
+            account,
+            blockTimestamp: timestampBlock === log.blockNumber ? blockTimestamp : undefined,
+          });
           await checkpoint(block, log.logIndex);
         }
+        if (mergeInChunk) await ordinals.publishThrough(chunkEnd * 1000);
         await checkpoint(Number(toBlock) + 1, -1);
       },
       { chunkSize: this.evmSvc.saleScanChunkSize, stopOnError: true },
     );
+    if (ordinals) await ordinals.publishThrough(endTime);
     Logger.log(`Sale backfill completed through block ${endBlock}`, 'AppService');
   }
 
@@ -297,7 +331,7 @@ export class AppService implements OnApplicationBootstrap {
     market: Market, 
     marketEvent: MarketplaceEvent, 
     logs: Log[],
-    options?: { pacedPost?: boolean; account?: { only?: string; exclude?: string } }
+    options?: { pacedPost?: boolean; account?: { only?: string; exclude?: string }; blockTimestamp?: number }
   ) {
     // Logger.log(`New event: ${market.marketplaceName} -- ${marketEvent.name}`, 'AppService');
 
@@ -353,7 +387,7 @@ export class AppService implements OnApplicationBootstrap {
     const [buyerEns, sellerEns, timestamp, cost, mingoMartCard] = await Promise.all([
       this.evmSvc.getEnsName(buyer),
       this.evmSvc.getEnsName(seller),
-      this.evmSvc.getBlockTimestamp(log.blockNumber),
+      options?.blockTimestamp ?? this.evmSvc.getBlockTimestamp(log.blockNumber),
       this.saleHistorySvc.getSellerCost({
         hashId,
         seller,
