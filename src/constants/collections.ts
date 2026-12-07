@@ -5,11 +5,11 @@
 export const collections = [
   {
     metadataUrl: "https://raw.githubusercontent.com/nakamingos/nakamingos/refs/heads/main/metadata/nakamingos.json",
-    twitterAccount: "Nakamingos", // Replace with actual Twitter account
+    twitterAccount: "NoMoreLabsSales",
   },
   {
     metadataUrl: "https://raw.githubusercontent.com/nakamingos/misprint-mingos/refs/heads/main/metadata/misprint-mingos.json",
-    twitterAccount: "Nakamingos", // Replace with actual Twitter account
+    twitterAccount: "NoMoreLabsSales",
   },
   {
     metadataUrl: "https://raw.githubusercontent.com/NoMoreLabs/Call-Data-Comrades/refs/heads/main/metadata/call-data-comrades.json",
