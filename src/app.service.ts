@@ -310,7 +310,11 @@ export class AppService implements OnApplicationBootstrap {
     }
 
     const useLinkPreview = process.env.TWITTER_MINGOMART_LINK_PREVIEW === '1';
-    const attachMingoMartCard = useLinkPreview && process.env.BUFFER_ATTACH_MINGOMART_PREVIEW === '1';
+    const ittybitNumber = collectionMetadata.twitterAccount === 'ittybits_bot'
+      ? collectionMetadata.itemName?.match(/#(\d+)\s*$/)?.[1]
+      : undefined;
+    const ittybitLink = ittybitNumber != null ? `https://ittybits.xyz/${Number(ittybitNumber)}` : undefined;
+    const attachMingoMartCard = useLinkPreview && !ittybitLink && process.env.BUFFER_ATTACH_MINGOMART_PREVIEW === '1';
     const saveImages = Boolean(Number(process.env.SAVE_IMAGES));
     Logger.log(`New event from supported collection: ${collectionMetadata.collectionName}`, 'AppService');
 
@@ -371,7 +375,7 @@ export class AppService implements OnApplicationBootstrap {
         timestamp,
       }),
       link: useLinkPreview
-        ? `https://mingomart.nakamingos.io/details/${hashId}`
+        ? ittybitLink ?? `https://mingomart.nakamingos.io/details/${hashId}`
         : this.getSaleLink(market, collectionMetadata.itemIndex, hashId, txHash),
       // Without a card, X draws a link preview from the Mingo Mart URL instead
       imageBuffer: useLinkPreview ? mingoMartCard ?? undefined : generatedImage,
