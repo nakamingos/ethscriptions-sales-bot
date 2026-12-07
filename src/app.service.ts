@@ -44,11 +44,23 @@ export class AppService implements OnApplicationBootstrap {
     this.watchEvents();
 
     setTimeout(async () => {
+      const ittybitsRange = process.env.ITTYBITS_BACKFILL_RANGE;
+      const generalRange = process.env.BACKFILL_RANGE;
+      if (ittybitsRange || generalRange) {
+        const run = (range: string, account?: { only?: string; exclude?: string }) =>
+          this.runBackfill(range, account).catch(error => {
+            Logger.error(`Historical sale scan failed: ${error.message}`, 'AppService');
+          });
+        await Promise.all([
+          ittybitsRange ? run(ittybitsRange, { only: 'ittybits_bot' }) : undefined,
+          generalRange ? run(generalRange, { exclude: ittybitsRange ? 'ittybits_bot' : undefined }) : undefined,
+        ]);
+        return;
+      }
+
       // Test with history or range
       try {
-        if (process.env.BACKFILL_RANGE) {
-          await this.runBackfill(process.env.BACKFILL_RANGE);
-        } else if (process.env.RAILWAY_ENVIRONMENT_ID) {
+        if (process.env.RAILWAY_ENVIRONMENT_ID) {
           // A Railway deploy should only post historical sales when explicitly configured.
           return;
         } else if (Number(process.env.TEST_WITH_HISTORY)) {
@@ -62,7 +74,7 @@ export class AppService implements OnApplicationBootstrap {
     }, 5000);
   }
 
-  private async runBackfill(range: string): Promise<void> {
+  private async runBackfill(range: string, account?: { only?: string; exclude?: string }): Promise<void> {
     const [startBlock, endBlock] = range.split(',').map(Number);
     if (!/^\d+,\d+$/.test(range) || !Number.isSafeInteger(startBlock) ||
         !Number.isSafeInteger(endBlock) || startBlock <= 0 || endBlock < startBlock) {
@@ -73,7 +85,8 @@ export class AppService implements OnApplicationBootstrap {
       throw new Error('Production backfill requires a Railway volume and TWITTER_ENABLED=1');
     }
 
-    const filename = join(volume, `sales-backfill-${range}.json`);
+    const streamName = account?.only ? `${account.only}-` : '';
+    const filename = join(volume, `sales-backfill-${streamName}${range}.json`);
     let cursor = { block: startBlock, logIndex: -1 };
     try {
       const saved = JSON.parse(await readFile(filename, 'utf8'));
@@ -92,7 +105,7 @@ export class AppService implements OnApplicationBootstrap {
       await rename(`${filename}.tmp`, filename);
     };
     await checkpoint(cursor.block, cursor.logIndex);
-    Logger.log(`Resuming sale backfill at block ${cursor.block} through ${endBlock}`, 'AppService');
+    Logger.log(`Resuming ${account?.only ? `${account.only} ` : ''}sale backfill at block ${cursor.block} through ${endBlock}`, 'AppService');
     await this.evmSvc.indexPreviousEventsMultiMarket(
       markets,
       { startBlock: cursor.block, endBlock },
@@ -100,7 +113,7 @@ export class AppService implements OnApplicationBootstrap {
         for (const { log, market, event } of this.sortLogsInChainOrder(logs)) {
           const block = Number(log.blockNumber);
           if (block === cursor.block && log.logIndex <= cursor.logIndex) continue;
-          await this.handleEvent(market, event, [log], { pacedPost: true });
+          await this.handleEvent(market, event, [log], { pacedPost: true, account });
           await checkpoint(block, log.logIndex);
         }
         await checkpoint(Number(toBlock) + 1, -1);
@@ -284,7 +297,7 @@ export class AppService implements OnApplicationBootstrap {
     market: Market, 
     marketEvent: MarketplaceEvent, 
     logs: Log[],
-    options?: { pacedPost?: boolean }
+    options?: { pacedPost?: boolean; account?: { only?: string; exclude?: string } }
   ) {
     // Logger.log(`New event: ${market.marketplaceName} -- ${marketEvent.name}`, 'AppService');
 
@@ -308,6 +321,9 @@ export class AppService implements OnApplicationBootstrap {
       Logger.debug(`Inscription ${hashId} is not from a supported collection`, 'AppService');
       return;
     }
+    const twitterAccount = collectionMetadata.twitterAccount;
+    if ((options?.account?.only && twitterAccount !== options.account.only) ||
+        (options?.account?.exclude && twitterAccount === options.account.exclude)) return;
 
     const useLinkPreview = process.env.TWITTER_MINGOMART_LINK_PREVIEW === '1';
     const ittybitNumber = collectionMetadata.twitterAccount === 'ittybits_bot'
@@ -383,7 +399,6 @@ export class AppService implements OnApplicationBootstrap {
     };
 
     // Post to twitter
-    const twitterAccount = collectionMetadata.twitterAccount; // Retrieve the Twitter account
     if (!twitterAccount) {
       Logger.error(`No Twitter account configured for collection: ${collectionMetadata.collectionName}`, 'AppService');
       return;
