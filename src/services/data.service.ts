@@ -1,5 +1,6 @@
 import { InscriptionAPIResponse } from '@/models/inscription';
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import sharp from 'sharp';
 
 import { config } from 'dotenv';
 config();
@@ -119,10 +120,22 @@ export class DataService implements OnModuleInit {
       if (!image.ok || image.headers.get('content-type')?.split(';')[0] !== 'image/png') {
         throw new Error(`card PNG unavailable (HTTP ${image.status})`);
       }
-      return Buffer.from(await image.arrayBuffer());
+      const original = Buffer.from(await image.arrayBuffer());
+      return await this.prepareMingoMartCard(original);
     } catch (error) {
       console.log(`Failed to fetch the Mingo Mart card for ${hashId}: ${error.message}`);
       return null;
     }
+  }
+
+  private async prepareMingoMartCard(original: Buffer): Promise<Buffer> {
+    // X may preserve indexed PNGs. Keep the original if indexing changes any pixels.
+    const image = sharp(original);
+    const indexed = await image.clone().png({ palette: true, colours: 256, dither: 0 }).toBuffer();
+    const [sourcePixels, indexedPixels] = await Promise.all([
+      image.ensureAlpha().raw().toBuffer(),
+      sharp(indexed).ensureAlpha().raw().toBuffer(),
+    ]);
+    return sourcePixels.equals(indexedPixels) ? indexed : original;
   }
 }
