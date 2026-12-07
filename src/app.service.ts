@@ -310,6 +310,7 @@ export class AppService implements OnApplicationBootstrap {
     }
 
     const useLinkPreview = process.env.TWITTER_MINGOMART_LINK_PREVIEW === '1';
+    const attachMingoMartCard = useLinkPreview && process.env.BUFFER_ATTACH_MINGOMART_PREVIEW === '1';
     const saveImages = Boolean(Number(process.env.SAVE_IMAGES));
     Logger.log(`New event from supported collection: ${collectionMetadata.collectionName}`, 'AppService');
 
@@ -339,7 +340,7 @@ export class AppService implements OnApplicationBootstrap {
         blockNumber: log.blockNumber,
         transactionIndex: log.transactionIndex,
       }),
-      useLinkPreview ? this.dataSvc.fetchMingoMartCard(hashId) : Promise.resolve(null),
+      attachMingoMartCard ? this.dataSvc.fetchMingoMartCard(hashId) : Promise.resolve(null),
     ]);
 
     // Create the notification message
