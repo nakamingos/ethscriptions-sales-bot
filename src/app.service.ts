@@ -1,6 +1,8 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
-import { AbiEvent, decodeEventLog, formatUnits, Log, parseAbiItem, toHex } from 'viem';
+import { AbiEvent, formatUnits, Log, parseAbiItem, toHex } from 'viem';
 
 import { markets } from '@/constants/markets';
 
@@ -18,7 +20,7 @@ import { Market, MarketplaceEvent } from '@/models/evm';
  * Main service for initializing and running the application
  */
 @Injectable()
-export class AppService implements OnModuleInit {
+export class AppService implements OnApplicationBootstrap {
   private eventQueue: Promise<void> = Promise.resolve();
   private readonly backfillTimestampFormatter = new Intl.DateTimeFormat('en-US', {
     hour: '2-digit',
@@ -27,6 +29,7 @@ export class AppService implements OnModuleInit {
     month: 'short',
     day: '2-digit',
     year: 'numeric',
+    timeZone: 'America/Detroit',
   });
 
   constructor(
@@ -38,17 +41,74 @@ export class AppService implements OnModuleInit {
     private readonly utilSvc: UtilService
   ) {}
 
-  onModuleInit() {
+  onApplicationBootstrap() {
     this.watchEvents();
 
-    setTimeout(() => {
+    setTimeout(async () => {
       // Test with history or range
-      if (Number(process.env.TEST_WITH_HISTORY)) {
-        this.testWithHistory();
-      } else if (process.env.TEST_WITH_RANGE?.split(',').length === 2) {
-        this.testWithRange();
+      try {
+        if (process.env.BACKFILL_RANGE) {
+          await this.runBackfill(process.env.BACKFILL_RANGE);
+        } else if (process.env.RAILWAY_ENVIRONMENT_ID) {
+          // A Railway deploy should only post historical sales when explicitly configured.
+          return;
+        } else if (Number(process.env.TEST_WITH_HISTORY)) {
+          await this.testWithHistory();
+        } else if (process.env.TEST_WITH_RANGE?.split(',').length === 2) {
+          await this.testWithRange();
+        }
+      } catch (error) {
+        Logger.error(`Historical sale scan failed: ${error.message}`, 'AppService');
       }
     }, 5000);
+  }
+
+  private async runBackfill(range: string): Promise<void> {
+    const [startBlock, endBlock] = range.split(',').map(Number);
+    if (!/^\d+,\d+$/.test(range) || !Number.isSafeInteger(startBlock) ||
+        !Number.isSafeInteger(endBlock) || startBlock <= 0 || endBlock < startBlock) {
+      throw new Error('BACKFILL_RANGE must contain a valid inclusive start and end block');
+    }
+    const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH;
+    if (!volume || Number(process.env.TWITTER_ENABLED) !== 1) {
+      throw new Error('Production backfill requires a Railway volume and TWITTER_ENABLED=1');
+    }
+
+    const filename = join(volume, `sales-backfill-${range}.json`);
+    let cursor = { block: startBlock, logIndex: -1 };
+    try {
+      const saved = JSON.parse(await readFile(filename, 'utf8'));
+      if (!Number.isSafeInteger(saved.block) || saved.block < startBlock || saved.block > endBlock + 1 ||
+          !Number.isSafeInteger(saved.logIndex) || saved.logIndex < -1) {
+        throw new Error('Invalid backfill checkpoint');
+      }
+      cursor = saved;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+
+    const checkpoint = async (block: number, logIndex: number) => {
+      cursor = { block, logIndex };
+      await writeFile(`${filename}.tmp`, JSON.stringify(cursor));
+      await rename(`${filename}.tmp`, filename);
+    };
+    await checkpoint(cursor.block, cursor.logIndex);
+    Logger.log(`Resuming sale backfill at block ${cursor.block} through ${endBlock}`, 'AppService');
+    await this.evmSvc.indexPreviousEventsMultiMarket(
+      markets,
+      { startBlock: cursor.block, endBlock },
+      async (logs, toBlock) => {
+        for (const { log, market, event } of this.sortLogsInChainOrder(logs)) {
+          const block = Number(log.blockNumber);
+          if (block === cursor.block && log.logIndex <= cursor.logIndex) continue;
+          await this.handleEvent(market, event, [log], { pacedPost: true });
+          await checkpoint(block, log.logIndex);
+        }
+        await checkpoint(Number(toBlock) + 1, -1);
+      },
+      { chunkSize: 5000, stopOnError: true },
+    );
+    Logger.log(`Sale backfill completed through block ${endBlock}`, 'AppService');
   }
 
   /**
@@ -65,10 +125,14 @@ export class AppService implements OnModuleInit {
         // Example usage
         const eventEmitter = this.evmSvc.watchEvent(market, marketEvent);
         Logger.log(`Watching event <${marketEvent.name}> on ${market.marketplaceName}`, 'AppService');
-        eventEmitter.on('event', (logs: Log[]) => {
-          this.handleEvent(market, marketEvent, logs).catch((error) => {
-            Logger.error(error, undefined, 'AppService');
-          });
+        eventEmitter.on('event', async (logs: Log[]) => {
+          for (const log of logs) {
+            try {
+              await this.handleEvent(market, marketEvent, [log]);
+            } catch (error) {
+              Logger.error(error, undefined, 'AppService');
+            }
+          }
         });
       }
     }
@@ -88,7 +152,7 @@ export class AppService implements OnModuleInit {
   }
 
   private sortLogsInChainOrder(
-    logs: Array<{ log: any; market: Market; event: MarketplaceEvent }>,
+    logs: Array<{ log: Log; market: Market; event: MarketplaceEvent }>,
   ) {
     return [...logs].sort((a, b) => {
       const blockDiff = this.compareBigInt(a.log.blockNumber, b.log.blockNumber);
@@ -184,10 +248,6 @@ export class AppService implements OnModuleInit {
     const value = formatUnits(log.args[marketEvent.valueTarget], 18);
     const seller = log.args[marketEvent.sellerTarget];
     const buyer = log.args[marketEvent.buyerTarget];
-    const blockTimestamp = options?.pacedPost
-      ? await this.evmSvc.getBlockTimestamp(log.blockNumber)
-      : null;
-
     // Check if it's supported
     const collectionMetadata = await this.collectionSvc.getSupportedInscription(hashId);
     if (!collectionMetadata) {
@@ -216,8 +276,8 @@ export class AppService implements OnModuleInit {
     ]);
 
     // Create the notification message
-    const priceLine = options?.pacedPost && blockTimestamp
-      ? `For: ${value} ETH ($${this.utilSvc.formatCash(Number(value) * this.dataSvc.usdPrice)}) ${this.formatBackfillTimestamp(blockTimestamp)}`
+    const priceLine = options?.pacedPost
+      ? `For: ${value} ETH ${this.formatBackfillTimestamp(await this.evmSvc.getBlockTimestamp(log.blockNumber))} ET`
       : `For: ${value} ETH ($${this.utilSvc.formatCash(Number(value) * this.dataSvc.usdPrice)})`;
     const notificationMessage: NotificationMessage = {
       title: `${collectionMetadata.itemName} was SOLD!`,

@@ -20,6 +20,7 @@ export class TwitterService {
   private scraper: Scraper;
   private activeAccount?: string;
   private sendQueue: Promise<void> = Promise.resolve();
+  private backfillQueue: Promise<void> = Promise.resolve();
   private nextPostNotBefore = 0;
   
   constructor() {
@@ -417,15 +418,19 @@ export class TwitterService {
   }
 
   private async assertSuccessfulTweetResponse(response: Response): Promise<void> {
-    if (response.ok) {
-      return;
+    if (!response.ok) throw new Error(`X rejected the post (HTTP ${response.status})`);
+    const { data, errors } = await response.json();
+    const result = (data?.create_tweet ?? data?.notetweet_create)?.tweet_results?.result;
+    const id = result?.rest_id ?? result?.tweet?.rest_id;
+    if (!id) {
+      const codes = Array.isArray(errors) ? errors.map(error => error.code).filter(Number.isInteger) : [];
+      throw new Error(`X did not confirm a post ID${codes.length ? ` (error codes: ${codes.join(', ')})` : ''}`);
     }
-
-    throw new Error(await response.text());
+    console.log(`X confirmed post ${id}`);
   }
 
   private getPostIntervalMs(): number {
-    return Math.max(0, Number(process.env.POST_INTERVAL_MS || 0));
+    return this.readDelay(process.env.POST_INTERVAL_MS, 90 * 60_000);
   }
 
   private isAccountDisabled(twitterAccount: string): boolean {
@@ -438,22 +443,19 @@ export class TwitterService {
   }
 
   private getPostIntervalJitterMs(): number {
-    const configured = process.env.POST_INTERVAL_JITTER_MS;
-    if (configured != null && configured !== '') {
-      return Math.max(0, Number(configured));
-    }
+    return this.readDelay(process.env.POST_INTERVAL_JITTER_MS, this.getPostIntervalMs() / 3);
+  }
 
-    const interval = this.getPostIntervalMs();
-    if (!interval) {
-      return 0;
-    }
-
-    return Math.round(interval * 0.2);
+  private readDelay(value: string | undefined, defaultMs: number): number {
+    const delay = Number(value);
+    return value?.trim() && Number.isSafeInteger(delay) && delay >= 0 && delay <= 1_073_741_823
+      ? delay
+      : defaultMs;
   }
 
   private getQueuedDelayMs(): number {
     const interval = this.getPostIntervalMs();
-    const jitter = this.getPostIntervalJitterMs();
+    const jitter = Math.min(interval, this.getPostIntervalJitterMs());
     if (!interval && !jitter) {
       return 0;
     }
@@ -472,17 +474,24 @@ export class TwitterService {
     await new Promise((resolve) => setTimeout(resolve, waitMs));
   }
 
-  private enqueueSend(task: () => Promise<boolean>): Promise<void> {
-    const queuedTask = this.sendQueue.then(async () => {
+  private enqueueBackfill(task: () => Promise<boolean>): Promise<void> {
+    const queuedTask = this.backfillQueue.then(async () => {
+      this.nextPostNotBefore ||= Date.now() + this.getQueuedDelayMs();
       await this.waitForPostWindow();
 
-      const didPost = await task();
-      if (didPost) {
-        const delayMs = this.getQueuedDelayMs();
-        this.nextPostNotBefore = Date.now() + delayMs;
+      try {
+        await this.enqueueSend(task);
+      } finally {
+        this.nextPostNotBefore = Date.now() + this.getQueuedDelayMs();
       }
     });
 
+    this.backfillQueue = queuedTask.catch(() => undefined);
+    return queuedTask;
+  }
+
+  private enqueueSend(task: () => Promise<boolean>): Promise<void> {
+    const queuedTask = this.sendQueue.then(async () => { await task(); });
     this.sendQueue = queuedTask.catch(() => undefined);
     return queuedTask;
   }
@@ -565,10 +574,12 @@ export class TwitterService {
     twitterAccount: string,
     options?: { paced?: boolean },
   ): Promise<void> {
-    if (options?.paced) {
-      return await this.enqueueSend(() => this.sendTweetNow(data, twitterAccount));
+    const task = () => this.sendTweetNow(data, twitterAccount);
+    if (!Number(process.env.TWITTER_ENABLED) || this.isAccountDisabled(twitterAccount)) {
+      await task();
+      return;
     }
 
-    await this.sendTweetNow(data, twitterAccount);
+    await (options?.paced ? this.enqueueBackfill(task) : this.enqueueSend(task));
   }
 }

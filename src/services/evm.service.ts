@@ -1,6 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 
-import { AbiEvent, createPublicClient, encodeEventTopics, fromHex, http, parseAbiItem } from 'viem';
+import { AbiEvent, createPublicClient, encodeEventTopics, fallback, fromHex, http, Log, parseAbiItem } from 'viem';
 import { mainnet } from 'viem/chains';
 
 import { UtilService } from '@/services/util.service';
@@ -17,9 +17,17 @@ config();
 @Injectable()
 export class EvmService {
 
-  private client = createPublicClient({
+  private readonly rpcUrls = [...new Set(
+    [process.env.RPC_URL, ...(process.env.RPC_URLS ?? '').split(',')]
+      .map(url => url?.trim())
+      .filter(Boolean),
+  )];
+
+  private readonly client = createPublicClient({
     chain: mainnet,
-    transport: http(process.env.RPC_URL)
+    transport: this.rpcUrls.length > 1
+      ? fallback(this.rpcUrls.map(url => http(url)))
+      : http(this.rpcUrls[0]),
   });
 
   constructor(private readonly utilSvc: UtilService) {}
@@ -87,7 +95,8 @@ export class EvmService {
   async indexPreviousEventsMultiMarket(
     markets: Market[],
     blockRange: number | { startBlock: number; endBlock: number } = 100_000,
-    onChunkProcessed?: (logs: Array<{ log: any; market: Market; event: MarketplaceEvent }>) => Promise<void>
+    onChunkProcessed?: (logs: Array<{ log: Log; market: Market; event: MarketplaceEvent }>, toBlock: bigint) => Promise<void>,
+    options?: { chunkSize: number; stopOnError: boolean },
   ) {
     let startBlock: bigint;
     let endBlock: bigint;
@@ -109,7 +118,7 @@ export class EvmService {
       })
     );
 
-    const CHUNK_SIZE = 10;
+    const CHUNK_SIZE = options?.chunkSize ?? 10;
     const totalBlocks = endBlock - startBlock + BigInt(1);
     let processedBlocks = BigInt(0);
 
@@ -133,7 +142,7 @@ export class EvmService {
         });
 
         // Map logs back to their market and event
-        const processedLogs: Array<{ log: any; market: Market; event: MarketplaceEvent }> = [];
+        const processedLogs: Array<{ log: Log; market: Market; event: MarketplaceEvent }> = [];
         
         for (const log of chunkLogs) {
           const market = markets.find(m => 
@@ -159,15 +168,17 @@ export class EvmService {
         }
         
         // Process this chunk immediately if callback provided
-        if (onChunkProcessed && processedLogs.length > 0) {
-          console.log(`  Found ${processedLogs.length} event(s) in this chunk`);
-          await onChunkProcessed(processedLogs);
+        if (onChunkProcessed && (processedLogs.length > 0 || options?.stopOnError)) {
+          await onChunkProcessed(processedLogs, toBlock);
         }
         
         // Small delay to be nice to the RPC provider
         await new Promise(resolve => setTimeout(resolve, 100));
         
       } catch (error) {
+        if (options?.stopOnError) {
+          throw new Error(`Backfill stopped in blocks ${fromBlock}-${toBlock} (${error.name})`);
+        }
         console.error(`Failed to get logs for blocks ${fromBlock}-${toBlock}:`, error);
         // Continue with next batch rather than failing completely
       }
@@ -186,7 +197,11 @@ export class EvmService {
     const unwatch = this.client.watchEvent({
       address: market.address,
       event: parseAbiItem(marketEvent.signature) as AbiEvent,
-      onLogs: logs => emitter.emit('event', logs)
+      onLogs: logs => emitter.emit('event', logs),
+      onError: error => {
+        // Detailed RPC errors can include credentials embedded in the URL.
+        Logger.error(`Polling ${market.marketplaceName} / ${marketEvent.name} failed (${error.name})`, 'EvmService');
+      },
     });
 
     emitter.on('cleanup', () => {
