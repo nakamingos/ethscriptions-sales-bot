@@ -9,6 +9,8 @@ dotenv.config();
 import * as fs from 'fs';
 import * as path from 'path';
 
+class BufferPostingLimitError extends Error {}
+
 /**
  * Service for interacting with Twitter to send tweets and manage authentication
  */
@@ -489,10 +491,20 @@ export class TwitterService {
       if (process.env.BACKFILL_IMMEDIATE_ON_RESTART !== '1') {
         pacing.nextPostNotBefore ||= Date.now() + this.getQueuedDelayMs(account);
       }
-      await this.waitForPostWindow(account, pacing.nextPostNotBefore);
-
       try {
-        await this.enqueueSend(task);
+        for (;;) {
+          await this.waitForPostWindow(account, pacing.nextPostNotBefore);
+          try {
+            await this.enqueueSend(task);
+            return;
+          } catch (error) {
+            if (!(error instanceof BufferPostingLimitError)) throw error;
+
+            const retryDelayMs = Math.max(15 * 60_000, this.getQueuedDelayMs(account));
+            console.warn(`Buffer's 24-hour posting limit was reached for ${account}. Retrying the same backfill post in ${retryDelayMs}ms.`);
+            pacing.nextPostNotBefore = Date.now() + retryDelayMs;
+          }
+        }
       } finally {
         pacing.nextPostNotBefore = Date.now() + this.getQueuedDelayMs(account);
       }
@@ -570,7 +582,11 @@ export class TwitterService {
     const { data, errors } = await response.json();
     const result = data?.createPost;
     if (!result?.post?.id || result.post.status === 'error') {
-      throw new Error(`Buffer did not accept the post: ${result?.message ?? errors?.[0]?.message ?? 'unknown error'}`);
+      const message = result?.message ?? errors?.[0]?.message ?? 'unknown error';
+      if (!result?.post?.id && /maximum number of posts Buffer allows.*within 24 hours/i.test(message)) {
+        throw new BufferPostingLimitError(message);
+      }
+      throw new Error(`Buffer did not accept the post: ${message}`);
     }
     console.log(`Buffer accepted post ${result.post.id} (status: ${result.post.status})`);
   }
