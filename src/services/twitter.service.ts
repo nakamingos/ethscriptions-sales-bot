@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Scraper } from '@mbcse/agent-twitter-client';
 
 import { NotificationMessage } from '@/models/notification';
+import { DataService } from '@/services/data.service';
 
 import dotenv from 'dotenv';
 dotenv.config();
@@ -24,7 +25,7 @@ export class TwitterService {
   private sendQueue: Promise<void> = Promise.resolve();
   private readonly backfillQueues = new Map<string, { queue: Promise<void>; nextPostNotBefore: number }>();
   
-  constructor() {
+  constructor(private readonly dataSvc: DataService) {
     this.patchGlobalFetch();
     this.scraper = new Scraper();
   }
@@ -681,6 +682,9 @@ export class TwitterService {
       return;
     }
 
+    if (process.env.TWITTER_MINGOMART_LINK_PREVIEW === '1' && !data.imageBuffer) {
+      await this.dataSvc.warmMingoMartPreview(data.link);
+    }
     await (options?.paced ? this.enqueueBackfill(twitterAccount, task) : this.enqueueSend(task));
   }
 }

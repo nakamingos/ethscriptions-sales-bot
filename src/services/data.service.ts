@@ -5,6 +5,11 @@ import sharp from 'sharp';
 import { config } from 'dotenv';
 config();
 
+const MINGO_MART_ITEM_LINK = /^https:\/\/mingomart\.nakamingos\.io\/details\/(0x[a-f0-9]{64})$/i;
+const OPEN_GRAPH_IMAGE = /<meta\s+(?:name|property)="og:image"\s+content="([^"]+)"/i;
+const TWITTER_IMAGE = /<meta\s+(?:name|property)="twitter:image"\s+content="([^"]+)"/i;
+const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
+
 /**
  * Service for fetching Ethscription data from the Ethscriptions API
  */
@@ -108,24 +113,53 @@ export class DataService implements OnModuleInit {
         redirect: 'error',
       });
       if (!page.ok) throw new Error(`card page HTTP ${page.status}`);
-      const url = (await page.text())
-        .match(/property="og:image" content="([^"]+)"/)?.[1]
-        ?.replace(/&amp;/g, '&');
-      if (!url || new URL(url).pathname.endsWith('/poster.png')) return null;
-
-      const imageUrl = new URL(url);
-      if (imageUrl.origin !== 'https://oafirqjkcmgmjononxiy.supabase.co' ||
-          imageUrl.pathname !== `/storage/v1/object/public/static/cards/details-${hashId}.png`) return null;
-      const image = await fetch(imageUrl, { signal: AbortSignal.timeout(12_000), redirect: 'error' });
-      if (!image.ok || image.headers.get('content-type')?.split(';')[0] !== 'image/png') {
-        throw new Error(`card PNG unavailable (HTTP ${image.status})`);
-      }
-      const original = Buffer.from(await image.arrayBuffer());
-      return await this.prepareMingoMartCard(original);
+      const url = (await page.text()).match(OPEN_GRAPH_IMAGE)?.[1];
+      const original = await this.downloadMingoMartPng(url, `details-${hashId}.png`, AbortSignal.timeout(12_000));
+      return original ? await this.prepareMingoMartCard(original) : null;
     } catch (error) {
       console.log(`Failed to fetch the Mingo Mart card for ${hashId}: ${error.message}`);
       return null;
     }
+  }
+
+  /** Gives Mingo Mart time to render its X card before the first crawl triggered by a post. */
+  async warmMingoMartPreview(link: string): Promise<void> {
+    const hashId = link.match(MINGO_MART_ITEM_LINK)?.[1].toLowerCase();
+    if (!hashId) return;
+
+    const signal = AbortSignal.timeout(10_000);
+    const headers = { 'user-agent': 'Twitterbot/1.0' };
+    try {
+      const page = await fetch(link, { signal, headers, redirect: 'error' });
+      if (!page.ok) throw new Error(`card page HTTP ${page.status}`);
+      const html = await page.text();
+      const url = html.match(TWITTER_IMAGE)?.[1] ?? html.match(OPEN_GRAPH_IMAGE)?.[1];
+      const png = await this.downloadMingoMartPng(url, `details-${hashId}-x.png`, signal, headers);
+      if (!png?.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+        throw new Error('item preview image is missing or invalid');
+      }
+      console.log(`Mingo Mart X preview ready for ${hashId}`);
+    } catch (error) {
+      console.warn(`Mingo Mart X preview unavailable for ${hashId}: ${error.message}`);
+    }
+  }
+
+  private async downloadMingoMartPng(
+    url: string | undefined,
+    filename: string,
+    signal: AbortSignal,
+    headers?: HeadersInit,
+  ): Promise<Buffer | null> {
+    if (!url) return null;
+    const imageUrl = new URL(url.replace(/&amp;/g, '&'));
+    if (imageUrl.origin !== 'https://oafirqjkcmgmjononxiy.supabase.co' ||
+        imageUrl.pathname !== `/storage/v1/object/public/static/cards/${filename}`) return null;
+
+    const image = await fetch(imageUrl, { signal, headers, redirect: 'error' });
+    if (!image.ok || image.headers.get('content-type')?.split(';')[0] !== 'image/png') {
+      throw new Error(`card PNG unavailable (HTTP ${image.status})`);
+    }
+    return Buffer.from(await image.arrayBuffer());
   }
 
   private async prepareMingoMartCard(original: Buffer): Promise<Buffer> {
