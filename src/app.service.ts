@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -7,7 +8,7 @@ import { AbiEvent, formatUnits, Log, parseAbiItem } from 'viem';
 import { markets } from '@/constants/markets';
 
 import { EvmService } from '@/services/evm.service';
-import { DataService } from '@/services/data.service';
+import { DataService, MINGO_MART_ITEM_LINK } from '@/services/data.service';
 import { TwitterService } from '@/services/twitter.service';
 import { ImageService } from '@/services/image.service';
 import { CollectionService } from '@/services/collection.service';
@@ -120,6 +121,9 @@ export class AppService implements OnApplicationBootstrap {
       ordinals = await this.ordSalesSvc.prepareEthBackfill(startTimestamp * 1000, endTime);
     }
 
+    const replay = process.env.BACKFILL_REPLAY_POSTS;
+    if (!account?.only && replay) await this.replayBackfillPosts(replay, volume);
+
     await this.evmSvc.indexPreviousEventsMultiMarket(
       markets,
       { startBlock: cursor.block, endBlock },
@@ -155,6 +159,38 @@ export class AppService implements OnApplicationBootstrap {
     );
     if (ordinals) await ordinals.publishThrough(endTime);
     Logger.log(`Sale backfill completed through block ${endBlock}`, 'AppService');
+  }
+
+  private async replayBackfillPosts(raw: string, volume: string): Promise<void> {
+    const posts = JSON.parse(raw) as Array<Pick<NotificationMessage, 'title' | 'message' | 'link'>>;
+    if (!Array.isArray(posts) || !posts.length || posts.some(post =>
+      typeof post?.title !== 'string' || !post.title.trim() || typeof post.message !== 'string' ||
+      typeof post.link !== 'string' || !MINGO_MART_ITEM_LINK.test(post.link) || !post.link.includes('?r='))) {
+      throw new Error('BACKFILL_REPLAY_POSTS must contain sale text and versioned Mingo Mart item links');
+    }
+
+    const id = createHash('sha256').update(JSON.stringify(posts)).digest('hex');
+    const filename = join(volume, `sales-backfill-replay-${id}.json`);
+    let next = 0;
+    try {
+      next = JSON.parse(await readFile(filename, 'utf8'));
+      if (!Number.isSafeInteger(next) || next < 0 || next > posts.length) throw new Error('Invalid replay checkpoint');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+
+    Logger.log(`NoMoreLabsSales has ${posts.length - next} replacement backfill posts remaining`, 'AppService');
+    while (next < posts.length) {
+      const { title, message, link } = posts[next];
+      await this.twitterSvc.sendTweet({ title, message, link, filename: 'preview.png' }, 'NoMoreLabsSales', {
+        paced: true,
+        requireMingoMartPreview: true,
+      });
+      next++;
+      await writeFile(`${filename}.tmp`, JSON.stringify(next));
+      await rename(`${filename}.tmp`, filename);
+      Logger.log(`NoMoreLabsSales replacement backfill post ${next}/${posts.length} submitted: ${title}`, 'AppService');
+    }
   }
 
   private watchEvents() {

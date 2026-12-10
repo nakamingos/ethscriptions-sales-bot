@@ -11,6 +11,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 class BufferPostingLimitError extends Error {}
+class MingoMartPreviewUnavailableError extends Error {}
 
 /**
  * Service for interacting with Twitter to send tweets and manage authentication
@@ -484,7 +485,11 @@ export class TwitterService {
     await new Promise((resolve) => setTimeout(resolve, waitMs));
   }
 
-  private enqueueBackfill(account: string, task: () => Promise<boolean>): Promise<void> {
+  private enqueueBackfill(
+    account: string,
+    task: () => Promise<boolean>,
+    requirePreview?: () => Promise<boolean>,
+  ): Promise<void> {
     const pacing = this.backfillQueues.get(account) ?? { queue: Promise.resolve(), nextPostNotBefore: 0 };
     this.backfillQueues.set(account, pacing);
 
@@ -496,13 +501,17 @@ export class TwitterService {
         for (;;) {
           await this.waitForPostWindow(account, pacing.nextPostNotBefore);
           try {
+            if (requirePreview && !await requirePreview()) {
+              throw new MingoMartPreviewUnavailableError('Mingo Mart X preview is unavailable');
+            }
             await this.enqueueSend(task);
             return;
           } catch (error) {
-            if (!(error instanceof BufferPostingLimitError)) throw error;
+            if (!(error instanceof BufferPostingLimitError || error instanceof MingoMartPreviewUnavailableError)) throw error;
 
             const retryDelayMs = Math.max(15 * 60_000, this.getQueuedDelayMs(account));
-            console.warn(`Buffer's 24-hour posting limit was reached for ${account}. Retrying the same backfill post in ${retryDelayMs}ms.`);
+            const reason = error instanceof BufferPostingLimitError ? "Buffer's 24-hour posting limit was reached" : error.message;
+            console.warn(`${reason} for ${account}. Retrying the same backfill post in ${retryDelayMs}ms.`);
             pacing.nextPostNotBefore = Date.now() + retryDelayMs;
           }
         }
@@ -674,14 +683,19 @@ export class TwitterService {
   async sendTweet(
     data: NotificationMessage,
     twitterAccount: string,
-    options?: { paced?: boolean },
+    options?: { paced?: boolean; requireMingoMartPreview?: boolean },
   ): Promise<void> {
     const task = () => this.sendTweetNow(data, twitterAccount);
     if (!Number(process.env.TWITTER_ENABLED) || this.isAccountDisabled(twitterAccount)) {
+      if (options?.requireMingoMartPreview) throw new Error(`Posting is disabled for ${twitterAccount}`);
       await task();
       return;
     }
 
+    if (options?.requireMingoMartPreview) {
+      await this.enqueueBackfill(twitterAccount, task, () => this.dataSvc.warmMingoMartPreview(data.link));
+      return;
+    }
     if (process.env.TWITTER_MINGOMART_LINK_PREVIEW === '1' && !data.imageBuffer) {
       await this.dataSvc.warmMingoMartPreview(data.link);
     }

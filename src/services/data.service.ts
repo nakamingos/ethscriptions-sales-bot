@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { config } from 'dotenv';
 config();
 
-const MINGO_MART_ITEM_LINK = /^https:\/\/mingomart\.nakamingos\.io\/details\/(0x[a-f0-9]{64})$/i;
+export const MINGO_MART_ITEM_LINK = /^https:\/\/mingomart\.nakamingos\.io\/details\/(0x[a-f0-9]{64})(?:\?r=[1-9]\d*)?$/i;
 const OPEN_GRAPH_IMAGE = /<meta\s+(?:name|property)="og:image"\s+content="([^"]+)"/i;
 const TWITTER_IMAGE = /<meta\s+(?:name|property)="twitter:image"\s+content="([^"]+)"/i;
 const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
@@ -123,9 +123,9 @@ export class DataService implements OnModuleInit {
   }
 
   /** Gives Mingo Mart time to render its X card before the first crawl triggered by a post. */
-  async warmMingoMartPreview(link: string): Promise<void> {
+  async warmMingoMartPreview(link: string): Promise<boolean> {
     const hashId = link.match(MINGO_MART_ITEM_LINK)?.[1].toLowerCase();
-    if (!hashId) return;
+    if (!hashId) return false;
 
     const signal = AbortSignal.timeout(10_000);
     const headers = { 'user-agent': 'Twitterbot/1.0' };
@@ -139,8 +139,10 @@ export class DataService implements OnModuleInit {
         throw new Error('item preview image is missing or invalid');
       }
       console.log(`Mingo Mart X preview ready for ${hashId}`);
+      return true;
     } catch (error) {
       console.warn(`Mingo Mart X preview unavailable for ${hashId}: ${error.message}`);
+      return false;
     }
   }
 
