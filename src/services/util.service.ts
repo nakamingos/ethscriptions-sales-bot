@@ -1,6 +1,22 @@
 import { Injectable } from '@nestjs/common';
 import { formatUnits, toHex } from 'viem';
 
+const saleDateFormatter = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'America/Detroit',
+});
+
+export function formatSaleDate(timestampMs: number): string {
+  return saleDateFormatter.format(timestampMs);
+}
+
+export function saleDateSuffix(timestampMs: number, now = Date.now()): string {
+  const date = formatSaleDate(timestampMs);
+  return date === formatSaleDate(now) ? '' : ` on ${date}`;
+}
+
 @Injectable()
 export class UtilService {
 

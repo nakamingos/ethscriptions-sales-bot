@@ -3,6 +3,7 @@ import { Scraper } from '@mbcse/agent-twitter-client';
 
 import { NotificationMessage } from '@/models/notification';
 import { DataService } from '@/services/data.service';
+import { formatSaleDate } from '@/services/util.service';
 
 import dotenv from 'dotenv';
 dotenv.config();
@@ -422,7 +423,12 @@ export class TwitterService {
 
   private buildTweetText(data: NotificationMessage): string {
     const { title, message, link } = data;
-    return `${title}\n\n${message}\n\n${link}`;
+    // Replay posts already contain formatted sale text, so apply the date rule at send time too.
+    const today = ` on ${formatSaleDate(Date.now())}`;
+    const body = message.split('\n').map(line =>
+      line.startsWith('For: ') && line.endsWith(today) ? line.slice(0, -today.length) : line,
+    ).join('\n');
+    return `${title}\n\n${body}\n\n${link}`;
   }
 
   private getMediaType(filename: string): string {

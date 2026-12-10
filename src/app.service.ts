@@ -12,7 +12,7 @@ import { DataService, MINGO_MART_ITEM_LINK } from '@/services/data.service';
 import { TwitterService } from '@/services/twitter.service';
 import { ImageService } from '@/services/image.service';
 import { CollectionService } from '@/services/collection.service';
-import { UtilService } from '@/services/util.service';
+import { saleDateSuffix, UtilService } from '@/services/util.service';
 import { SaleHistoryService, SellerCost } from '@/services/sale-history.service';
 import { OrdSalesService } from '@/services/ord-sales.service';
 
@@ -25,12 +25,6 @@ import { Market, MarketplaceEvent } from '@/models/evm';
 @Injectable()
 export class AppService implements OnApplicationBootstrap {
   private eventQueue: Promise<void> = Promise.resolve();
-  private readonly saleDateFormatter = new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'America/Detroit',
-  });
 
   constructor(
     private readonly evmSvc: EvmService,
@@ -291,7 +285,7 @@ export class AppService implements OnApplicationBootstrap {
   /**
    * Builds the post body in the same order and wording as Mingo Mart's Discord sale posts:
    * From/To, For with USD at sale time, then P&L and Paid when the seller's cost is known.
-   * Older sales get a date line, since X only shows when the post went out.
+   * Sales from an earlier calendar day show the date after the price.
    */
   private buildSaleMessage(sale: {
     title: string;
@@ -308,9 +302,7 @@ export class AppService implements OnApplicationBootstrap {
     const usd = sale.usdPrice > 0
       ? ` ($${this.utilSvc.formatUsd(Number(formatUnits(sale.priceWei, 18)) * sale.usdPrice)})`
       : '';
-    const date = Date.now() / 1000 - sale.timestamp > 3600
-      ? ` on ${this.saleDateFormatter.format(new Date(sale.timestamp * 1000))}`
-      : '';
+    const date = saleDateSuffix(sale.timestamp * 1000);
     lines.push(`For: ${priceEth} ETH${usd}${date}`);
 
     const costLines: string[] = [];

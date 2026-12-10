@@ -5,7 +5,7 @@ import { formatUnits } from 'viem';
 
 import { NotificationMessage } from '@/models/notification';
 import { TwitterService } from '@/services/twitter.service';
-import { UtilService } from '@/services/util.service';
+import { saleDateSuffix, UtilService } from '@/services/util.service';
 import { OrdSessionService } from '@/services/ord-session.service';
 
 interface OrdSale {
@@ -41,13 +41,6 @@ export interface OrdBackfillMerge {
 @Injectable()
 export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly logger = new Logger(OrdSalesService.name);
-  private readonly dateFormatter = new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'America/Detroit',
-  });
-
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private stopped = false;
   private nextReadAt = 0;
@@ -320,9 +313,7 @@ export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShu
     const usd = Number.isFinite(sale.priceUsd) && sale.priceUsd >= 0
       ? ` ($${this.utilSvc.formatUsd(sale.priceUsd)})`
       : '';
-    const date = Date.now() - Date.parse(sale.soldAt) > 3_600_000
-      ? ` on ${this.dateFormatter.format(new Date(sale.soldAt))}`
-      : '';
+    const date = saleDateSuffix(Date.parse(sale.soldAt));
     const address = (value: string | null) => value
       ? value.length > 14 ? `${value.slice(0, 6)}...${value.slice(-4)}` : value
       : 'Unknown';
