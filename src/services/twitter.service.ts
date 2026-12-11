@@ -622,7 +622,7 @@ export class TwitterService {
         variables: { input: {
           organizationId: process.env.BUFFER_ORGANIZATION_ID,
           sort: [{ field: 'createdAt', direction: 'desc' }],
-          filter: { status: ['sent'], channelIds: [channelId], startDate: new Date(Date.now() - 86_400_000).toISOString() },
+          filter: { channelIds: [channelId] },
         } },
       }),
     });
