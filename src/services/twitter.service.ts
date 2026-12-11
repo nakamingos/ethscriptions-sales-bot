@@ -602,9 +602,38 @@ export class TwitterService {
       if (!result?.post?.id && /maximum number of posts Buffer allows.*within 24 hours/i.test(message)) {
         throw new BufferPostingLimitError(message);
       }
+      if (/A post with the same content is already scheduled or was sent/i.test(message) &&
+          await this.confirmSentBufferPost(apiKey, channelId, this.buildTweetText(notification))) return;
       throw new Error(`Buffer did not accept the post: ${message}`);
     }
     console.log(`Buffer accepted post ${result.post.id} (status: ${result.post.status})`);
+  }
+
+  private async confirmSentBufferPost(apiKey: string, channelId: string, text: string): Promise<boolean> {
+    if (!process.env.BUFFER_ORGANIZATION_ID) return false;
+    const response = await fetch('https://api.buffer.com', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({
+        query: `query ConfirmSentPost($input: PostsInput!) {
+          posts(first: 100, input: $input) { edges { node { id text sentAt } } }
+        }`,
+        variables: { input: {
+          organizationId: process.env.BUFFER_ORGANIZATION_ID,
+          sort: [{ field: 'createdAt', direction: 'desc' }],
+          filter: { status: ['sent'], channelIds: [channelId], startDate: new Date(Date.now() - 86_400_000).toISOString() },
+        } },
+      }),
+    });
+    if (!response.ok) return false;
+    const { data, errors } = await response.json();
+    if (errors?.length) return false;
+    const match = data?.posts?.edges?.find(({ node }) =>
+      node.text === text && Date.parse(node.sentAt) >= Date.now() - 86_400_000);
+    if (!match) return false;
+    console.log(`Buffer confirmed previously sent post ${match.node.id}`);
+    return true;
   }
 
   private async sendTweetNow(
