@@ -44,10 +44,17 @@ export class AppService implements OnApplicationBootstrap {
       const ittybitsRange = process.env.ITTYBITS_BACKFILL_RANGE;
       const generalRange = process.env.BACKFILL_RANGE;
       if (ittybitsRange || generalRange) {
-        const run = (range: string, account?: { only?: string; exclude?: string }) =>
-          this.runBackfill(range, account).catch(error => {
-            Logger.error(`Historical sale scan failed: ${error.message}`, 'AppService');
-          });
+        const run = async (range: string, account?: { only?: string; exclude?: string }) => {
+          for (;;) {
+            try {
+              await this.runBackfill(range, account);
+              return;
+            } catch (error) {
+              Logger.error(`Historical sale scan failed: ${error.message}. Retrying from its saved checkpoint in 15 minutes.`, 'AppService');
+              await new Promise(resolve => setTimeout(resolve, 15 * 60_000));
+            }
+          }
+        };
         await Promise.all([
           ittybitsRange ? run(ittybitsRange, { only: 'ittybits_bot' }) : undefined,
           generalRange ? run(generalRange, { exclude: ittybitsRange ? 'ittybits_bot' : undefined }) : undefined,
