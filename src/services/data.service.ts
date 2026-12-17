@@ -5,7 +5,10 @@ import sharp from 'sharp';
 import { config } from 'dotenv';
 config();
 
-export const MINGO_MART_ITEM_LINK = /^https:\/\/mingomart\.nakamingos\.io\/details\/(0x[a-f0-9]{64})(?:\?r=[1-9]\d*)?$/i;
+/** Mingo Mart's official site. Item pages are <MINGO_MART_URL>/details/<hashId>. */
+export const MINGO_MART_URL = 'https://mingomart.net';
+/** Also accepts the old mingomart.nakamingos.io links, e.g. in saved replay posts */
+export const MINGO_MART_ITEM_LINK = /^https:\/\/(?:mingomart\.net|mingomart\.nakamingos\.io)\/details\/(0x[a-f0-9]{64})(?:\?r=[1-9]\d*)?$/i;
 const OPEN_GRAPH_IMAGE = /<meta\s+(?:name|property)="og:image"\s+content="([^"]+)"/i;
 const TWITTER_IMAGE = /<meta\s+(?:name|property)="twitter:image"\s+content="([^"]+)"/i;
 const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
@@ -108,7 +111,7 @@ export class DataService implements OnModuleInit {
    */
   async fetchMingoMartCard(hashId: string): Promise<Buffer | null> {
     try {
-      const page = await fetch(`https://relay.mingomart.nakamingos.io/cards/ethscription/${hashId}`, {
+      const page = await fetch(`https://relay.mingomart.net/cards/ethscription/${hashId}`, {
         signal: AbortSignal.timeout(12_000),
         redirect: 'error',
       });

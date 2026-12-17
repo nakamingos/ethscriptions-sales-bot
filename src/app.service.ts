@@ -8,7 +8,7 @@ import { AbiEvent, formatUnits, Log, parseAbiItem } from 'viem';
 import { markets } from '@/constants/markets';
 
 import { EvmService } from '@/services/evm.service';
-import { DataService, MINGO_MART_ITEM_LINK } from '@/services/data.service';
+import { DataService, MINGO_MART_ITEM_LINK, MINGO_MART_URL } from '@/services/data.service';
 import { TwitterService } from '@/services/twitter.service';
 import { ImageService } from '@/services/image.service';
 import { CollectionService } from '@/services/collection.service';
@@ -460,7 +460,7 @@ export class AppService implements OnApplicationBootstrap {
         timestamp,
       }),
       link: useLinkPreview
-        ? ittybitLink ?? `https://mingomart.nakamingos.io/details/${hashId}`
+        ? ittybitLink ?? `${MINGO_MART_URL}/details/${hashId}`
         : this.getSaleLink(market, collectionMetadata.itemIndex, hashId, txHash),
       // Without a card, X draws a link preview from the Mingo Mart URL instead
       imageBuffer: useLinkPreview ? mingoMartCard ?? undefined : generatedImage,
