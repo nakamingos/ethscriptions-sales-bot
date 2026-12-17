@@ -9,6 +9,7 @@ import { ImageService } from '@/services/image.service';
 import { CollectionService } from '@/services/collection.service';
 import { UtilService } from '@/services/util.service';
 import { OrdSessionService } from '@/services/ord-session.service';
+import { OrdEscrowService } from '@/services/ord-escrow.service';
 import { OrdSalesService } from '@/services/ord-sales.service';
 import { SaleHistoryService } from '@/services/sale-history.service';
 
@@ -30,6 +31,7 @@ import { SaleHistoryService } from '@/services/sale-history.service';
     SaleHistoryService,
     OrdSalesService,
     OrdSessionService,
+    OrdEscrowService,
   ],
 })
 export class AppModule {}

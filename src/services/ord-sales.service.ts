@@ -7,6 +7,7 @@ import { NotificationMessage } from '@/models/notification';
 import { TwitterService } from '@/services/twitter.service';
 import { saleDateSuffix, UtilService } from '@/services/util.service';
 import { OrdSessionService } from '@/services/ord-session.service';
+import { OrdEscrowService } from '@/services/ord-escrow.service';
 
 interface OrdSale {
   saleId: string;
@@ -45,11 +46,14 @@ export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShu
   private stopped = false;
   private nextReadAt = 0;
   private liveStarted = false;
+  /** Every sale read so far, by collection, used to find what a seller paid */
+  private readonly history = new Map<string, Map<string, OrdSale>>();
 
   constructor(
     private readonly twitterSvc: TwitterService,
     private readonly utilSvc: UtilService,
     private readonly sessions: OrdSessionService,
+    private readonly escrow: OrdEscrowService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -161,7 +165,7 @@ export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShu
         this.logger.log(`ORD.NET dry run: no confirmed sales returned for ${slug}`);
         return;
       }
-      const message = this.formatSale(sale);
+      const message = await this.buildPost(sale);
       this.logger.log(`ORD.NET dry run for ${slug}\n${message.title}\n\n${message.message}\n\n${message.link}`);
     } catch (error) {
       this.logger.error(`ORD.NET dry run for ${slug} failed: ${error.message}`);
@@ -283,7 +287,7 @@ export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShu
   private async publishSale(
     sale: OrdSale, account: string, key: string, time: number, filename: string, state: SaleCheckpoint,
   ): Promise<void> {
-    await this.twitterSvc.sendTweet(this.formatSale(sale), account, { paced: time < state.backfillBefore });
+    await this.twitterSvc.sendTweet(await this.buildPost(sale), account, { paced: time < state.backfillBefore });
     state.idsAtTime = time === state.time ? [...state.idsAtTime, key] : [key];
     state.time = time;
     await this.saveCheckpoint(filename, state);
@@ -307,7 +311,67 @@ export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShu
     return sale.txid ? `${sale.txid.toLowerCase()}:${sale.inscriptionId.toLowerCase()}` : `sale:${sale.saleId}`;
   }
 
-  private formatSale(sale: OrdSale): NotificationMessage {
+  private async buildPost(sale: OrdSale): Promise<NotificationMessage> {
+    const [buyer, cost] = await Promise.all([
+      this.escrow.resolveBuyer(sale.txid, sale.buyerAddress),
+      this.findSellerCost(sale),
+    ]);
+    return this.formatSale({ ...sale, buyerAddress: buyer ?? sale.buyerAddress }, cost);
+  }
+
+  /**
+   * What the seller paid, in sats: the price of the item's previous sale, if it went to this seller.
+   * Null when there was no earlier sale (a mint) or the item reached the seller another way.
+   */
+  private async findSellerCost(sale: OrdSale): Promise<number | null> {
+    const slug = sale.collection?.slug?.toLowerCase();
+    if (!slug || !sale.sellerAddress) return null;
+    try {
+      const history = await this.loadHistory(slug, sale);
+      const soldAt = Date.parse(sale.soldAt);
+      const key = this.saleKey(sale);
+      const earlier = [...history]
+        .filter(([otherKey, other]) => otherKey !== key &&
+          other.inscriptionId.toLowerCase() === sale.inscriptionId.toLowerCase() &&
+          Date.parse(other.soldAt) <= soldAt)
+        .map(([, other]) => other);
+      // Sales in one block share a timestamp, so check every sale at the latest earlier time
+      const latest = Math.max(...earlier.map(other => Date.parse(other.soldAt)));
+      for (const previous of earlier.filter(other => Date.parse(other.soldAt) === latest)) {
+        const buyer = await this.escrow.resolveBuyer(previous.txid, previous.buyerAddress);
+        if (buyer?.toLowerCase() === sale.sellerAddress.toLowerCase()) return previous.priceSats;
+      }
+    } catch (error) {
+      this.logger.warn(`Could not work out the seller's cost for ${sale.inscriptionId}: ${error.message}`);
+    }
+    return null;
+  }
+
+  /** Reads the collection's full sale history once, then only the pages newer than what it has. */
+  private async loadHistory(slug: string, sale: OrdSale): Promise<Map<string, OrdSale>> {
+    const known = this.history.get(slug);
+    if (known?.has(this.saleKey(sale))) return known;
+
+    const fresh = new Map<string, OrdSale>();
+    const visited = new Set<string>();
+    let cursor: string | undefined;
+    while (!this.stopped) {
+      const page = await this.readSales(slug, cursor);
+      const valid = page.sales.filter(row => this.isValidSale(row, slug));
+      for (const row of valid) fresh.set(this.saleKey(row), row);
+      if (!page.pagination.hasNext || valid.some(row => known?.has(this.saleKey(row)))) break;
+      const next = page.pagination.nextCursor;
+      if (!next || visited.has(next)) throw new Error('ORD.NET returned an invalid sales cursor');
+      visited.add(next);
+      cursor = next;
+    }
+    if (this.stopped) throw new Error('shutting down');
+    const merged = new Map([...(known ?? []), ...fresh]);
+    this.history.set(slug, merged);
+    return merged;
+  }
+
+  private formatSale(sale: OrdSale, cost: number | null): NotificationMessage {
     const name = sale.inscriptionName?.replace(/\s+/g, ' ').trim() || `Inscription #${sale.inscriptionNumber}`;
     const price = formatUnits(BigInt(sale.priceSats), 8);
     const usd = Number.isFinite(sale.priceUsd) && sale.priceUsd >= 0
@@ -317,12 +381,21 @@ export class OrdSalesService implements OnApplicationBootstrap, OnApplicationShu
     const address = (value: string | null) => value
       ? value.length > 14 ? `${value.slice(0, 6)}...${value.slice(-4)}` : value
       : 'Unknown';
+    const costLines = cost == null ? '' : this.formatCost(sale.priceSats, cost);
 
     return {
       title: `${[...name].slice(0, 56).join('')} was flipped`,
-      message: `From: ${address(sale.sellerAddress)}\nTo: ${address(sale.buyerAddress)}\n\nFor: ${price} BTC${usd}${date}`,
+      message: `From: ${address(sale.sellerAddress)}\nTo: ${address(sale.buyerAddress)}\n\nFor: ${price} BTC${usd}${date}${costLines}`,
       link: `https://ord.net/inscription/${sale.inscriptionNumber}`,
       filename: `${sale.inscriptionId}.png`,
     };
+  }
+
+  private formatCost(price: number, cost: number): string {
+    const profit = price - cost;
+    const sign = profit > 0 ? '+' : profit < 0 ? '-' : '';
+    const btc = (sats: number) => `${formatUnits(BigInt(Math.abs(sats)), 8)} BTC`;
+    return `\nP&L: ${sign}${btc(profit)} (${sign}${this.utilSvc.formatPercent(profit / cost * 100)}%)` +
+      `\nPaid: ${btc(cost)}`;
   }
 }
